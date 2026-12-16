@@ -150,6 +150,17 @@ export class PeentGPU {
     for(const rt of this.paintMasks.values())rt.dispose();
     this.paintMasks.clear();
     this.uvPicker=null;
+    // Do not display textures belonging to the previous mesh while this one
+    // is waiting for its own mesh-map bake.
+    this.previewMaterial.map=null;
+    this.previewMaterial.roughnessMap=null;
+    this.previewMaterial.metalnessMap=null;
+    this.previewMaterial.normalMap=null;
+    this.previewMaterial.color.set(0xffffff);
+    this.previewMaterial.roughness=.65;
+    this.previewMaterial.metalness=0;
+    this.previewMaterial.needsUpdate=true;
+    if(this.channelMaterial){this.channelMaterial.map=null;this.channelMaterial.needsUpdate=true;}
     this.model=result;
     // Keep the reference grid BELOW the model instead of cutting through geometry.
     this.grid.position.y=result.geometry.boundingBox.min.y-.05;
