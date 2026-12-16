@@ -698,31 +698,87 @@ function toggleView(){
   refreshPreview();
 }
 function setTool(name){
-  tool=name;
-  ['orbit','paint','erase'].forEach(id=>$('tool-'+id).classList.toggle('active',id===name));
-  const paintingTool=name!=='orbit';
-  gpu.controls.enabled=!paintingTool&&!uvTab;
-  gpu.renderer.domElement.style.cursor=paintingTool?'crosshair':'grab';
+ if(name==='restore'&&paintTarget!=='effect'){
+   status('Select an individual smart mask before restoring its generated coverage');
+   return;
+ }
+ tool=name;
+ ['orbit','paint','erase','restore'].forEach(id=>$('tool-'+id)?.classList.toggle('active',id===name));
+ const active=name!=='orbit';
+ gpu.controls.enabled=!active&&!uvTab;
+ gpu.renderer.domElement.style.cursor=active?'crosshair':'grab';
 }
 $('tool-orbit').onclick=()=>setTool('orbit');
 $('tool-paint').onclick=()=>setTool('paint');
 $('tool-erase').onclick=()=>setTool('erase');
+$('tool-restore').onclick=()=>setTool('restore');
 $('btn-reset-camera').onclick=()=>gpu.frame();
 const canvas=gpu.renderer.domElement;
+function queueStrokeDabs(){
+ if(paintRAF||!paintQueue.length)return;
+ paintRAF=requestAnimationFrame(()=>{
+   paintRAF=0;
+   const layer=layers.find(l=>l.id===strokeLayerId);
+   if(!layer){paintQueue=[];return;}
+   const batches=paintQueue.splice(0,paintQueue.length);
+   gpu.paintDabs(layer,batches,tool==='erase',brushRadius,brushHardness,brushStrength,{
+     maskId:strokeMaskId,restore:tool==='restore',
+     shape:brushShape,grain:brushGrain,seed:paintSeed
+   });
+   // GPU uses the cached generator; painting invalidates only the affected
+   // layer's output, not its baked maps nor generator settings.
+   mark(layers.indexOf(layer),null,strokeMaskId,false);
+   if(paintQueue.length)queueStrokeDabs();
+ });
+}
+function hitForEvent(e){
+ return uvTab?gpu.pickUV(e.clientX,e.clientY):gpu.pick(e.clientX,e.clientY);
+}
 canvas.addEventListener('pointerdown',e=>{
-  if(tool==='orbit'||uvTab||e.button!==0||busy)return;
-  painting=true;lastPaintPoint=null;canvas.setPointerCapture(e.pointerId);stroke(e);
+ if(tool==='orbit'||e.button!==0||busy)return;
+ const layer=currentLayer(),maskId=paintTarget==='effect'?selectedMaskId:null;
+ if(!layer||maskId&&!layer.masks.some(mask=>mask.id===maskId))return;
+ const hit=hitForEvent(e);
+ if(!hit)return;
+ painting=true;strokeLayerId=layer.id;strokeMaskId=maskId;
+ strokeLastHit=null;paintSeed++;
+ gpu.beginPaintStroke(layer,maskId);
+ canvas.setPointerCapture(e.pointerId);
+ stroke(e);
+ e.preventDefault();
 });
 canvas.addEventListener('pointermove',e=>{if(painting)stroke(e);});
 function stroke(e){
-  const layer=currentLayer(),hit=gpu.pick(e.clientX,e.clientY);
-  if(!layer||!hit)return;
-  if(lastPaintPoint && hit.point.distanceTo(lastPaintPoint)<brushRadius*.2)return;
-  gpu.paint(layer,hit,tool==='erase',brushRadius,brushHardness,brushStrength);
-  lastPaintPoint=hit.point;
-  mark(layers.indexOf(layer));
+ if(!painting)return;
+ const hit=hitForEvent(e);
+ if(!hit)return;
+ hit.pressure=strokePressure(e);
+ const dabs=spacedDabs(strokeLastHit,hit,brushRadius,brushSpacing,{
+   max:48,jitter:brushJitter,seed:paintSeed+paintQueue.length
+ });
+ if(dabs.length){
+   paintQueue.push(...dabs);
+   queueStrokeDabs();
+   strokeLastHit=hit;
+ }
 }
-function stop(){painting=false;lastPaintPoint=null;}
+function stop(){
+ if(!painting)return;
+ painting=false;
+ if(paintRAF){cancelAnimationFrame(paintRAF);paintRAF=0;}
+ if(paintQueue.length){
+   const layer=layers.find(l=>l.id===strokeLayerId);
+   if(layer){
+     gpu.paintDabs(layer,paintQueue.splice(0),tool==='erase',brushRadius,brushHardness,brushStrength,{
+       maskId:strokeMaskId,restore:tool==='restore',
+       shape:brushShape,grain:brushGrain,seed:paintSeed
+     });
+     mark(layers.indexOf(layer),null,strokeMaskId,false);
+   }
+ }
+ strokeLastHit=null;strokeLayerId=null;strokeMaskId=null;
+ scheduleFinalize(120);
+}
 canvas.addEventListener('pointerup',stop);
 canvas.addEventListener('pointercancel',stop);
 canvas.addEventListener('lostpointercapture',stop);
@@ -843,10 +899,17 @@ $('project-file').onchange=async e=>{
 };
 window.addEventListener('keydown',e=>{
   if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)return;
-  if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();$('btn-project').click();}
+  if(e.ctrlKey&&e.key.toLowerCase()==='z'){
+   e.preventDefault();
+   const changed=e.shiftKey?gpu.redoPaint():gpu.undoPaint();
+   if(changed){mark(Math.max(0,layers.findIndex(l=>l.id===selected)),null,null,false);renderLayers();}
+   return;
+ }
+ if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();$('btn-project').click();}
   if(e.ctrlKey&&e.key.toLowerCase()==='o'){e.preventDefault();$('btn-import').click();}
   if(e.key.toLowerCase()==='b')setTool('paint');
   if(e.key.toLowerCase()==='e')setTool('erase');
+ if(e.key.toLowerCase()==='r')setTool('restore');
   if(e.key.toLowerCase()==='v')setTool('orbit');
   if(e.key.toLowerCase()==='f')gpu.frame();
 });
