@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {zipSync,gzipSync,gunzipSync,strToU8,strFromU8} from 'fflate';
 import {PeentGPU} from './gpu.js';
 import {createDemoMesh,loadMesh,prepareScene} from './geometry.js';
-import {createMaskPresetBrowser} from './mask-preset-browser.js';
+import {createMaskPresetBrowser,renderPresetThumbnail} from './mask-preset-browser.js';
 import {createMaterialBrowser} from './material-browser.js';
 import {BRUSH_PRESETS,findBrushPreset,spacedDabs,strokePressure} from './brush-presets.js';
 
@@ -294,7 +294,9 @@ function renderLayers(){
        mark(i,null,mask.id,false);renderLayers();
      });
      toggle.className='eye';toggle.title='Toggle generator';
-     const icon=document.createElement('span');icon.className='mask-glyph';icon.textContent='◈';
+     const icon=document.createElement('canvas');icon.className='mask-preview-thumb';
+     icon.width=72;icon.height=48;
+     renderPresetThumbnail(icon,{id:mask.id,name:mask.mask,masks:[mask]});
      const name=document.createElement('span');name.className='mask-row-name';
      name.textContent=masks.find(m=>m[1]===mask.mask)?.[0]||'Smart mask';
      const mode=document.createElement('small');mode.textContent=(mask.combine||'multiply')+' · '+Math.round((mask.opacity??1)*100)+'%';
