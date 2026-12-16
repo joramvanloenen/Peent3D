@@ -50,6 +50,7 @@ jobs:
             - Duplicate complete material layers, including their painted layer masks, generator masks and painted corrections.
             - Painted smart-mask overrides are persisted in editable .peent projects; existing projects still open.
             - Existing mesh-map baking, AO/curvature/cavity/edge wear/leak/dust/rust generators and material/mask preset browsers remain available.
+            - Mask-stack blend modes and non-destructive duplicate layers have dedicated regression tests.
             - Source, geometry, paint-workflow and Windows Electron/WebGL2 GUI tests run before release.
             - Windows 10/11 and WebGL2-capable graphics hardware are required. The preview is not code-signed and may trigger SmartScreen.
 
