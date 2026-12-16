@@ -688,6 +688,9 @@ async function bake({closeOnSuccess=false}={}){
     if(newSize!==gpu.size)gpu.setResolution(newSize);
     await gpu.bake(status);
     refreshPreview();
+    if(gpu.model.uvOverlap>.025){
+      $('mesh-info').textContent=gpu.model.name+' · '+gpu.model.triangleCount.toLocaleString()+' tris · '+gpu.model.meshCount+' mesh(es) · UV overlaps '+Math.round(gpu.model.uvOverlap*100)+'%';
+    }
     if(gpu.model.missingUVs)status('Baked · triangle-atlas fallback UVs. Author UVs for best results.');
     else status('Mesh maps baked · '+gpu.size+'px');
     $('map-bake-status').textContent='✓ Mesh maps baked at '+gpu.size+'px · '+gpu.sampleCount+' ray samples';
@@ -802,21 +805,20 @@ canvas.addEventListener('pointercancel',stop);
 canvas.addEventListener('lostpointercapture',stop);
 
 async function useMesh(file){
+  if(busy){status('Finish the current operation before importing another mesh.');return;}
+  busy=true;
   $('loading').classList.remove('hidden');
-  status('Importing '+file.name);
+  status('Importing '+file.name+'…');
   await new Promise(requestAnimationFrame);
   try{
     const result=await loadMesh(file);
     gpu.setGeometry(result);
     $('mesh-info').textContent=result.name+' · '+result.triangleCount.toLocaleString()+' tris · '+result.meshCount+' mesh(es)';
-    await bake();
-    if(result.uvOverlap>.025){
-      const percent=Math.round(result.uvOverlap*100);
-      $('mesh-info').textContent+=' · UV overlaps '+percent+'%';
-      status('⚠ Overlapping UVs detected. Geometry-driven baked masks may be incorrect; unwrap the mesh UVs.');
-    }
+    $('map-bake-status').textContent='Not baked · Open Mesh Maps to bake when ready';
+    refreshPreview();
+    status('Mesh imported · Ready to view. Use Mesh Maps → Bake to enable painting and smart masks.');
   }catch(error){console.error(error);status('Import failed: '+error.message);}
-  finally{$('loading').classList.add('hidden');}
+  finally{busy=false;$('loading').classList.add('hidden');}
 }
 $('btn-import').onclick=()=>$('mesh-file').click();
 $('mesh-file').onchange=e=>{if(e.target.files[0])useMesh(e.target.files[0]);e.target.value='';};
