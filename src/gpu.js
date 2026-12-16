@@ -20,6 +20,7 @@ import copyFrag from './shaders/copy.frag.glsl?raw';
 import padFrag from './shaders/pad.frag.glsl?raw';
 
 const CHANNELS=['baseColor','roughness','metalness','height'];
+const BLEND_MODES=['normal','multiply','screen','overlay','add','subtract','darken','lighten'];
 const MESH_MAPS=['position','worldNormal','curvature','id','elevation','normal','opacity','signedMeanCurvature','triangleIndex','edges'];
 export const MAP_NAMES=['baseColor','roughness','metalness','normal','height','position','worldNormal','curvature','signedMeanCurvature','id','elevation','opacity','ao','bentNormal','thickness'];
 
@@ -510,7 +511,7 @@ export class PeentGPU {
       uPrevious:U(null),uPosition:U(this.maps.position.texture),
       uNormal:U(this.maps.worldNormal.texture),uSmartMask:U(this.whiteTexture),
       uPaint:U(null),uImage:U(this.whiteTexture),uHasImage:U(0),
-      uMode:U(0),uHasPrevious:U(0),uProjection:U(1),
+      uMode:U(0),uHasPrevious:U(0),uProjection:U(1),uBlendMode:U(0),
       uColor:U(new THREE.Color()),uRoughness:U(.6),uMetallic:U(0),
       uHeight:U(0),uOpacity:U(1),uScale:U(1),uSeed:U(0),uStrength:U(.3)
     };
@@ -554,6 +555,7 @@ export class PeentGPU {
         live.uHasImage.value=img?1:0;
         live.uMode.value=channel;
         live.uProjection.value=layer.projection==='triplanar'?1:0;
+        live.uBlendMode.value=Math.max(0,BLEND_MODES.indexOf(layer.blendMode||'normal'));
         live.uColor.value.set(layer.color);
         live.uRoughness.value=layer.roughness;
         live.uMetallic.value=layer.metallic;

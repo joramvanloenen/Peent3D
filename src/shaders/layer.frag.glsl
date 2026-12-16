@@ -10,6 +10,7 @@ uniform int uHasImage;
 uniform int uMode;
 uniform int uHasPrevious;
 uniform int uProjection;
+uniform int uBlendMode;
 uniform vec3 uColor;
 uniform float uRoughness;
 uniform float uMetallic;
@@ -33,6 +34,16 @@ float triplanarNoise(vec3 p,vec3 n){
  vec3 w=pow(abs(n),vec3(4.));w/=max(w.x+w.y+w.z,1.e-5);
  return w.x*fbm(p.zy)+w.y*fbm(p.xz)+w.z*fbm(p.xy);
 }
+vec3 blendLayer(vec3 base,vec3 layer,int mode){
+ if(mode==1)return base*layer;                            // Multiply
+ if(mode==2)return 1.-(1.-base)*(1.-layer);               // Screen
+ if(mode==3)return mix(2.*base*layer,1.-2.*(1.-base)*(1.-layer),step(.5,base)); // Overlay
+ if(mode==4)return clamp(base+layer,0.,1.);              // Add
+ if(mode==5)return clamp(base-layer,0.,1.);              // Subtract
+ if(mode==6)return min(base,layer);                       // Darken
+ if(mode==7)return max(base,layer);                       // Lighten
+ return layer;                                            // Normal
+}
 void main(){
  vec4 pos=texture(uPosition,vUv);
  if(pos.a<.5){frag=vec4(0.);return;}
@@ -48,5 +59,5 @@ void main(){
  }else if(uMode==1)value=vec3(clamp(uRoughness+variation*.25,.02,1.));
  else if(uMode==2)value=vec3(clamp(uMetallic,0.,1.));
  else value=vec3(clamp(.5+uHeight+variation*.10,0.,1.));
- frag=vec4(mix(previous.rgb,value,mask),1.);
+ frag=vec4(mix(previous.rgb,blendLayer(previous.rgb,value,uBlendMode),mask),1.);
 }

@@ -28,7 +28,7 @@ export function serializeMaterialLayer(layer){
  const item={
    name:asText(layer.name,75)||'Material layer',
    color:layer.color,projection:VALID_PROJECTION.has(layer.projection)?layer.projection:'triplanar',
-   visible:layer.visible!==false,
+   visible:layer.visible!==false,blendMode:['normal','multiply','screen','overlay','add','subtract','darken','lighten'].includes(layer.blendMode)?layer.blendMode:'normal',
    imageData:layer.imageData||null,
    masks:[]
  };
