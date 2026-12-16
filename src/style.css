@@ -289,3 +289,5 @@ input[type=range]{cursor:pointer}
  .layer-blend{width:60px;font-size:9px}
  .layer-opacity{width:40px!important}
 }
+
+.mask-preview-thumb{width:26px;height:26px;object-fit:cover;flex:none;border:1px solid #65605c;border-radius:3px;background:#1a1a1a}

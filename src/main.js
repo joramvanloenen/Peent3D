@@ -646,6 +646,20 @@ function moveLayer(amount){
   mark(Math.min(i,dest));renderLayers();
 }
 $('btn-add-layer').onclick=()=>addLayer(presets[Number($('new-layer-preset').value)]||presets[4]);
+$('btn-duplicate-layer').onclick=async()=>{
+  const source=currentLayer();if(!source)return;
+  const {id,...copy}=source;
+  const template={...copy,name:source.name+' copy',
+    masks:source.masks.map(({id,...effect})=>({...effect}))};
+  const clone=newLayer(template);
+  const position=layers.indexOf(source);
+  layers.splice(position+1,0,clone);gpu.layers=layers;
+  gpu.duplicateLayerPaint(source,clone);
+  if(clone.imageData)await gpu.setLayerImage(clone);
+  selected=clone.id;selectedMaskId=clone.masks[0]?.id;
+  expandedLayers.add(clone.id);
+  mark(position+1);renderLayers();renderProperties();
+};
 $('btn-remove-layer').onclick=()=>{
   if(layers.length<=1){status('At least one layer is required');return;}
   const i=layers.findIndex(l=>l.id===selected);

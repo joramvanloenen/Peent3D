@@ -729,6 +729,19 @@ export class PeentGPU {
     const entry=this.paintRedo.pop();if(!entry)return false;
     this._restorePaintEntry(entry,this.paintUndo);return true;
   }
+  duplicateLayerPaint(sourceLayer,newLayer){
+    const src=this.paintMasks.get(sourceLayer.id);
+    if(src)this.paintMasks.set(newLayer.id,this._copyTarget(src));
+    for(let i=0;i<sourceLayer.masks.length;i++){
+      const effect=sourceLayer.masks[i],next=newLayer.masks[i];
+      if(!next)continue;
+      const painted=this.effectPaintMasks.get(effect.id);
+      if(painted){
+        this.effectPaintMasks.set(next.id,this._copyTarget(painted));
+        this.dirtyPaintEffects.add(next.id);
+      }
+    }
+  }
   clearEffectPaint(layer,maskId,value=null){
     const existing=this.effectPaintMasks.get(maskId);
     if(existing){existing.dispose();this.effectPaintMasks.delete(maskId);}
