@@ -397,6 +397,7 @@ function renderProperties(){
  slider('Metallic','metallic',0,1,.01);
  slider('Relief height','height',-.45,.45,.005);
  slider('Opacity','opacity',0,1,.01);
+ dropdown('Layer blend','blendMode',LAYER_BLENDS,layer,()=>renderLayers(),false);
  section('Projection & detail');
  const imageRow=document.createElement('div');imageRow.className='property-actions';
  imageRow.append(button(layer.imageData?'Replace image':'Load image',()=>{imageTarget=layer.id;imageFile.click();}),
@@ -436,7 +437,7 @@ function renderProperties(){
  }
  const add=button('＋ Mask',()=>{
    const created=createMaskEntry(Number(addSelect.value));
-   layer.masks.push(created);selectedMaskId=created.id;
+   layer.masks.push(created);selectedMaskId=created.id;paintTarget='effect';expandedLayers.add(layer.id);
    mark(index(),null,created.id);renderProperties();renderLayers();
  });
  const browse=button('▦ Presets',()=>maskPresetBrowser.open());
@@ -452,7 +453,7 @@ function renderProperties(){
      mark(index(),null,mask.id,false);renderProperties();
    });toggle.title='Enable or disable mask';
    const label=button((i+1)+'. '+(masks.find(m=>m[1]===mask.mask)?.[0]||'Mask'),()=>{
-     selectedMaskId=mask.id;renderProperties();
+     selectedMaskId=mask.id;paintTarget='effect';renderProperties();renderLayers();
    });label.className='mask-name';
    item.append(toggle,label);list.append(item);
  }
@@ -542,18 +543,89 @@ function renderProperties(){
  const hint=document.createElement('p');hint.className='property-help';
  hint.textContent='Mask effects combine in listed order, then the painted mask is applied. Each generator has independent settings and can be reordered.';
  root.append(hint);
- section('Brush');
+ section('Mask painting');
+ const paintMode=document.createElement('div');paintMode.className='paint-target-tabs';
+ const layerPaint=button('◩ Layer mask',()=>{
+   paintTarget='layer';renderLayers();renderProperties();
+ });layerPaint.id='paint-target-layer';
+ const smartPaint=button('◈ Selected smart mask',()=>{
+   if(!effect){status('Select a smart mask to paint');return;}
+   paintTarget='effect';renderLayers();renderProperties();
+ });smartPaint.id='paint-target-effect';
+ layerPaint.classList.toggle('selected',paintTarget==='layer');
+ smartPaint.classList.toggle('selected',paintTarget==='effect');
+ smartPaint.disabled=!effect;
+ paintMode.append(layerPaint,smartPaint);root.append(paintMode);
+ const targetHelp=document.createElement('p');targetHelp.className='property-help';
+ targetHelp.textContent=paintTarget==='effect'
+   ?'Paint white to reveal or black to remove this procedural mask. Use Restore to erase only your painted corrections; the generator remains editable.'
+   :'Paint white to reveal or black to hide the entire material layer. Smart masks remain unchanged.';
+ root.append(targetHelp);
  const maskActions=document.createElement('div');maskActions.className='property-actions';
- maskActions.append(button('Clear mask',()=>{gpu.fillMask(layer,0);mark(index(),null,null,false);}),
-   button('Fill mask',()=>{gpu.fillMask(layer,1);mark(index(),null,null,false);}));
- root.append(maskActions);
- for(const [name,key,min,max,step,get,set] of [
-   ['Radius','brushRadius',.015,.6,.005,()=>brushRadius,v=>brushRadius=v],
-   ['Hardness','brushHardness',.01,.99,.01,()=>brushHardness,v=>brushHardness=v],
-   ['Strength','brushStrength',.05,1,.01,()=>brushStrength,v=>brushStrength=v]
- ]){
-   root.append(numericControl({name,value:get(),min,max,step,defaultValue:BRUSH_DEFAULTS[key],onChange:set}));
+ if(paintTarget==='effect'&&effect){
+   maskActions.append(
+     button('Clear corrections',()=>{
+       gpu.beginPaintStroke(layer,effect.id);gpu.clearEffectPaint(layer,effect.id,null);
+       mark(index(),null,effect.id,false);
+     }),
+     button('Mask black',()=>{
+       gpu.beginPaintStroke(layer,effect.id);gpu.clearEffectPaint(layer,effect.id,0);
+       mark(index(),null,effect.id,false);
+     }),
+     button('Mask white',()=>{
+       gpu.beginPaintStroke(layer,effect.id);gpu.clearEffectPaint(layer,effect.id,1);
+       mark(index(),null,effect.id,false);
+     })
+   );
+ }else{
+   maskActions.append(
+     button('Clear mask',()=>{gpu.beginPaintStroke(layer);gpu.fillMask(layer,0);mark(index(),null,null,false);}),
+     button('Fill mask',()=>{gpu.beginPaintStroke(layer);gpu.fillMask(layer,1);mark(index(),null,null,false);})
+   );
  }
+ root.append(maskActions);
+ const brushRow=document.createElement('div');brushRow.className='row';
+ const brushLabel=document.createElement('label');brushLabel.textContent='Brush preset';
+ const brushSelect=document.createElement('select');brushSelect.id='brush-preset';
+ for(const preset of BRUSH_PRESETS){
+   const option=document.createElement('option');option.value=preset.id;option.textContent=preset.name;
+   brushSelect.append(option);
+ }
+ brushSelect.value=brushPreset;
+ brushSelect.addEventListener('change',()=>{
+   const preset=findBrushPreset(brushSelect.value);
+   brushPreset=preset.id;brushShape=preset.shape;brushRadius=preset.radius;
+   brushHardness=preset.hardness;brushStrength=preset.strength;
+   brushSpacing=preset.spacing;brushGrain=preset.grain;brushJitter=preset.jitter;
+   renderProperties();
+ });
+ brushRow.append(brushLabel,brushSelect);root.append(brushRow);
+ for(const [name,key,min,max,step,get,set] of [
+   ['Radius','brushRadius',.005,.6,.005,()=>brushRadius,v=>brushRadius=v],
+   ['Hardness','brushHardness',.01,.99,.01,()=>brushHardness,v=>brushHardness=v],
+   ['Strength','brushStrength',.02,1,.01,()=>brushStrength,v=>brushStrength=v],
+   ['Spacing','brushSpacing',.07,.75,.01,()=>brushSpacing,v=>brushSpacing=v],
+   ['Grain','brushGrain',0,1,.01,()=>brushGrain,v=>brushGrain=v],
+   ['Jitter','brushJitter',0,.75,.01,()=>brushJitter,v=>brushJitter=v]
+ ]){
+   root.append(numericControl({name,value:get(),min,max,step,
+     defaultValue:BRUSH_DEFAULTS[key],onChange:set}));
+ }
+ const shortcuts=document.createElement('div');shortcuts.className='brush-shortcuts';
+ const restore=button('Restore generated',()=>{
+   if(!effect){status('Select a smart mask first');return;}
+   setTool('restore');
+ });restore.id='tool-restore-inline';
+ const undo=button('↶ Undo brush',()=>{
+   if(gpu.undoPaint()){mark(index(),null,null,false);renderLayers();}
+ });undo.id='btn-undo-paint';
+ const redo=button('↷ Redo',()=>{
+   if(gpu.redoPaint()){mark(index(),null,null,false);renderLayers();}
+ });redo.id='btn-redo-paint';
+ shortcuts.append(restore,undo,redo);root.append(shortcuts);
+ const brushHelp=document.createElement('p');brushHelp.className='property-help';
+ brushHelp.textContent='B / E / R for white, black, restore. Brush strokes work in 3D and UV views; pen pressure is supported. Ctrl+Z / Ctrl+Shift+Z undo or redo strokes.';
+ root.append(brushHelp);
 }
 function normalizeLayerMasksIfMissing(layer){
  if(!Array.isArray(layer.masks))normalizeLayerMasks(layer,true);
