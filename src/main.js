@@ -233,138 +233,77 @@ function button(text,click,className=''){
  b.addEventListener('click',click);return b;
 }
 const expandedLayers=new Set([selected]);
+const expandedLayers=new Set([selected]);
 function renderLayers(){
  const root=$('layer-list');root.replaceChildren();
  for(let i=layers.length-1;i>=0;i--){
-  const layer=layers[i],selectedRow=layer.id===selected;
-  const container=document.createElement('div');
-  container.className='layer-tree';
-  const row=document.createElement('div');
-  row.className='layer'+(selectedRow?' selected':'');
-  row.dataset.layerId=layer.id;
-  row.draggable=true;
-  const expand=button(expandedLayers.has(layer.id)?'▾':'▸',e=>{
-    e.stopPropagation();
-    if(expandedLayers.has(layer.id))expandedLayers.delete(layer.id);
-    else expandedLayers.add(layer.id);
-    renderLayers();
-  });expand.className='layer-expand';expand.title='Expand or collapse mask stack';
-  const eye=button(layer.visible?'◉':'○',e=>{
-    e.stopPropagation();layer.visible=!layer.visible;mark(i,'visible');renderLayers();
-  });eye.className='eye';eye.title=layer.visible?'Hide material':'Show material';
-  const preview=document.createElement('span');preview.className='layer-preview';
-  preview.style.background=layer.color;
-  preview.title='Material swatch';
-  const maskPreview=document.createElement('span');maskPreview.className='layer-mask-thumbnail';
-  maskPreview.title='Click to paint this material’s layer-wide mask';
-  maskPreview.textContent=gpu.paintMasks.has(layer.id)?'✎':'◐';
-  maskPreview.addEventListener('click',e=>{
-    e.stopPropagation();selected=layer.id;paintTarget='layer';gpu.selectedLayerId=selected;
-    expandedLayers.add(layer.id);renderLayers();renderProperties();refreshPreview();
-  });
-  const title=document.createElement('span');title.className='label';title.textContent=layer.name;
-  title.title=layer.name;
-  const meta=document.createElement('div');meta.className='layer-meta';
-  const blend=document.createElement('select');blend.className='layer-quick-blend';
-  blend.title='Material blend mode';blend.setAttribute('aria-label',layer.name+' blend mode');
-  for(const [name,value] of LAYER_BLENDS){
-    const option=document.createElement('option');option.value=value;option.textContent=name;
-    blend.append(option);
-  }
-  blend.value=layer.blendMode||'normal';
-  blend.addEventListener('click',e=>e.stopPropagation());
-  blend.addEventListener('change',e=>{
-    e.stopPropagation();layer.blendMode=blend.value;
-    mark(i,'blendMode');if(layer.id===selected)renderProperties();
-  });
-  const opacity=document.createElement('input');opacity.type='number';opacity.min='0';
-  opacity.max='100';opacity.step='1';opacity.className='layer-quick-opacity';
-  opacity.value=String(Math.round((layer.opacity??1)*100));opacity.title='Material opacity %';
-  opacity.setAttribute('aria-label',layer.name+' opacity percentage');
-  opacity.addEventListener('click',e=>e.stopPropagation());
-  opacity.addEventListener('change',e=>{
-    e.stopPropagation();layer.opacity=Math.max(0,Math.min(1,(Number(opacity.value)||0)/100));
-    opacity.value=String(Math.round(layer.opacity*100));
-    mark(i,'opacity');if(layer.id===selected)renderProperties();
-  });
-  meta.append(blend,opacity);
-  row.append(expand,eye,preview,maskPreview,title,meta);
-  row.addEventListener('click',()=>{
-    selected=layer.id;paintTarget='layer';selectedMaskId=layer.masks[0]?.id;
-    expandedLayers.add(layer.id);
-    gpu.selectedLayerId=selected;renderLayers();renderProperties();refreshPreview();
-  });
-  row.addEventListener('dragstart',e=>{
-    e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/peent-layer',layer.id);
-  });
-  row.addEventListener('dragover',e=>{
-    if(e.dataTransfer.types.includes('text/peent-layer')){e.preventDefault();row.classList.add('drop-target');}
-  });
-  row.addEventListener('dragleave',()=>row.classList.remove('drop-target'));
-  row.addEventListener('drop',e=>{
-    row.classList.remove('drop-target');
-    const source=e.dataTransfer.getData('text/peent-layer');
-    const from=layers.findIndex(l=>l.id===source),to=layers.indexOf(layer);
-    if(from<0||to<0||from===to)return;
-    e.preventDefault();
-    const [item]=layers.splice(from,1);layers.splice(to,0,item);
-    mark(Math.min(from,to),null,null,false);
-    renderLayers();
-  });
-  container.append(row);
-  if(expandedLayers.has(layer.id)){
-    const maskTree=document.createElement('div');maskTree.className='layer-mask-tree';
-    for(let n=0;n<layer.masks.length;n++){
-      const mask=layer.masks[n];
-      const child=document.createElement('div');
-      child.className='layer-mask-row'+(selectedRow&&paintTarget==='effect'&&selectedMaskId===mask.id?' selected':'');
-      child.dataset.maskId=mask.id;
-      child.draggable=true;
-      const toggle=button(mask.enabled===false?'○':'◉',e=>{
-        e.stopPropagation();mask.enabled=mask.enabled===false;
-        mark(i,null,mask.id,false);renderLayers();renderProperties();
-      });toggle.className='mask-quick-eye';toggle.title='Enable or disable generator';
-      const thumbnail=document.createElement('span');
-      thumbnail.className='mask-quick-thumbnail mask-type-'+mask.mask;
-      thumbnail.textContent=gpu.effectPaintMasks.has(mask.id)?'✎':'';
-      const text=document.createElement('span');text.className='mask-quick-label';
-      text.textContent=masks.find(entry=>entry[1]===mask.mask)?.[0]||'Smart mask';
-      const blendLabel=document.createElement('span');blendLabel.className='mask-quick-combine';
-      blendLabel.textContent=(mask.combine||'multiply').slice(0,3)+' · '+Math.round((mask.opacity??1)*100)+'%';
-      const paint=button('✎',e=>{
-        e.stopPropagation();
-        selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';
-        gpu.selectedLayerId=selected;setTool('paint');
-        renderLayers();renderProperties();refreshPreview();
-      });paint.className='mask-quick-paint';paint.title='Paint directly inside this smart mask';
-      child.append(toggle,thumbnail,text,blendLabel,paint);
-      child.addEventListener('click',()=>{
-        selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';
-        gpu.selectedLayerId=selected;renderLayers();renderProperties();refreshPreview();
-      });
-      child.addEventListener('dragstart',e=>{
-        e.stopPropagation();e.dataTransfer.effectAllowed='move';
-        e.dataTransfer.setData('text/peent-mask',mask.id);
-      });
-      child.addEventListener('dragover',e=>{
-        if(e.dataTransfer.types.includes('text/peent-mask')){e.preventDefault();child.classList.add('drop-target');}
-      });
-      child.addEventListener('dragleave',()=>child.classList.remove('drop-target'));
-      child.addEventListener('drop',e=>{
-        const dragged=e.dataTransfer.getData('text/peent-mask');
-        const from=layer.masks.findIndex(x=>x.id===dragged),to=layer.masks.indexOf(mask);
-        child.classList.remove('drop-target');
-        if(from<0||to<0||from===to)return;
-        e.preventDefault();e.stopPropagation();
-        const [item]=layer.masks.splice(from,1);layer.masks.splice(to,0,item);
-        selected=layer.id;selectedMaskId=dragged;paintTarget='effect';
-        mark(i,null,null,false);renderLayers();renderProperties();
-      });
-      maskTree.append(child);
-    }
-    container.append(maskTree);
-  }
-  root.append(container);
+   const layer=layers[i];
+   const row=document.createElement('div');
+   row.className='layer'+(layer.id===selected?' selected':'');
+   row.dataset.layerId=layer.id;
+   const expand=button(expandedLayers.has(layer.id)?'▾':'▸',e=>{
+     e.stopPropagation();
+     if(expandedLayers.has(layer.id))expandedLayers.delete(layer.id);
+     else expandedLayers.add(layer.id);
+     renderLayers();
+   });expand.className='layer-expand';expand.title='Expand masks';
+   const eye=button(layer.visible?'◉':'○',e=>{e.stopPropagation();layer.visible=!layer.visible;mark(i,'visible');renderLayers();});
+   eye.className='eye';eye.title=layer.visible?'Hide layer':'Show layer';
+   const swatch=document.createElement('span');swatch.className='swatch';swatch.style.background=layer.color;
+   const label=document.createElement('span');label.className='label';label.textContent=layer.name;
+   const blend=document.createElement('select');blend.className='layer-blend';blend.title='Layer blending mode';
+   for(const [text,value] of LAYER_BLENDS){
+     const opt=document.createElement('option');opt.value=value;opt.textContent=text;
+     blend.append(opt);
+   }
+   blend.value=layer.blendMode||'normal';
+   blend.addEventListener('click',e=>e.stopPropagation());
+   blend.addEventListener('change',e=>{e.stopPropagation();layer.blendMode=blend.value;mark(i,'blendMode');});
+   const opacity=document.createElement('input');opacity.className='layer-opacity';
+   opacity.type='number';opacity.min='0';opacity.max='100';opacity.step='1';
+   opacity.value=String(Math.round((layer.opacity??1)*100));opacity.title='Layer opacity in percent';
+   opacity.addEventListener('click',e=>e.stopPropagation());
+   opacity.addEventListener('change',e=>{
+     e.stopPropagation();layer.opacity=Math.max(0,Math.min(1,Number(opacity.value)/100));
+     opacity.value=String(Math.round(layer.opacity*100));mark(i,'opacity');
+   });
+   const info=document.createElement('div');info.className='layer-meta';
+   info.append(label,blend,opacity);
+   row.append(expand,eye,swatch,info);
+   row.addEventListener('click',()=>{
+     selected=layer.id;selectedMaskId=layer.masks[0]?.id;
+     paintTarget='layer';gpu.selectedLayerId=selected;
+     expandedLayers.add(layer.id);renderLayers();renderProperties();refreshPreview();
+   });
+   root.append(row);
+   if(!expandedLayers.has(layer.id))continue;
+   const painted=document.createElement('div');
+   painted.className='layer-mask-row'+(selected===layer.id&&paintTarget==='layer'?' selected':'');
+   const paintIcon=document.createElement('span');paintIcon.className='mask-glyph';paintIcon.textContent='◩';
+   const paintedText=document.createElement('span');paintedText.textContent='Painted layer mask';
+   painted.append(paintIcon,paintedText);
+   painted.addEventListener('click',()=>{selected=layer.id;paintTarget='layer';renderLayers();renderProperties();refreshPreview();});
+   root.append(painted);
+   for(const mask of layer.masks){
+     const maskRow=document.createElement('div');
+     maskRow.className='layer-mask-row smart-mask-row'+(selected===layer.id&&selectedMaskId===mask.id&&paintTarget==='effect'?' selected':'');
+     maskRow.dataset.maskId=mask.id;
+     const toggle=button(mask.enabled===false?'○':'◉',e=>{
+       e.stopPropagation();mask.enabled=mask.enabled===false;
+       mark(i,null,mask.id,false);renderLayers();
+     });
+     toggle.className='eye';toggle.title='Toggle generator';
+     const icon=document.createElement('span');icon.className='mask-glyph';icon.textContent='◈';
+     const name=document.createElement('span');name.className='mask-row-name';
+     name.textContent=masks.find(m=>m[1]===mask.mask)?.[0]||'Smart mask';
+     const mode=document.createElement('small');mode.textContent=(mask.combine||'multiply')+' · '+Math.round((mask.opacity??1)*100)+'%';
+     maskRow.append(toggle,icon,name,mode);
+     maskRow.addEventListener('click',()=>{
+       selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';
+       gpu.selectedLayerId=selected;renderLayers();renderProperties();refreshPreview();
+     });
+     root.append(maskRow);
+   }
  }
 }
 function numericControl({name,value,min,max,step,defaultValue,onChange}){
