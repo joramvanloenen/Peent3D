@@ -347,7 +347,7 @@ export class PeentGPU {
     return rt.texture;
   }
   _renderEffect(layer,effect,bounds,width){
-    if(effect.mask===0)return this.whiteTexture;
+    if(effect.mask===0)return this._paintOverride(effect,width,this.whiteTexture);
     const key=effect.id;
     let rt=this.effectMasks.get(key);
     if(rt && rt.width!==width){rt.dispose();this.effectMasks.delete(key);rt=null;}
@@ -653,6 +653,7 @@ export class PeentGPU {
       id:this.maps.id?.texture,worldNormal:this.maps.worldNormal?.texture,
       elevation:this.maps.elevation?.texture,opacity:this.maps.opacity?.texture,
       smartMask:this.smartMasks.get(this.selectedLayerId)?.texture,
+      selectedEffect:this.effectMasks.get(this.selectedMaskId)?.texture,
       bentNormal:this.maps.bentNormal?.texture
     };
     return outputs[this.channel]||null;
@@ -683,7 +684,7 @@ export class PeentGPU {
   }
   _effectPaintMask(id){
     if(this.effectPaintMasks.has(id))return this.effectPaintMasks.get(id);
-    const rt=target(this.size);
+    const rt=target(this.size,THREE.UnsignedByteType);
     this.renderer.setRenderTarget(rt);
     this.renderer.setClearColor(0x000000,0);
     this.renderer.clear(true,true,true);
@@ -698,7 +699,7 @@ export class PeentGPU {
     this.paintUndo.length=0;this.paintRedo.length=0;
   }
   _copyTarget(source){
-    const dest=target(this.size);
+    const dest=target(this.size,THREE.UnsignedByteType);
     const mat=shader(quadVert,copyFrag,{uTexture:U(source.texture),uMode:U(0)});
     this._draw(mat,dest);mat.dispose();
     return dest;
@@ -761,7 +762,7 @@ export class PeentGPU {
     const id=maskId||layer.id;
     const source=maskId?this._effectPaintMask(maskId):this._mask(layer);
     if(!this.brushScratch||this.brushScratch.width!==this.size){
-      this.brushScratch?.dispose();this.brushScratch=target(this.size);
+      this.brushScratch?.dispose();this.brushScratch=target(this.size,THREE.UnsignedByteType);
     }
     if(!this.brushMaterial){
       this.brushMaterial=shader(quadVert,brushFrag,{

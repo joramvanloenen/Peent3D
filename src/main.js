@@ -224,6 +224,7 @@ function scheduleFinalize(delay=PREVIEW_SETTLE_MS){
 }
 function refreshPreview(){
  gpu.selectedLayerId=selected;
+ gpu.selectedMaskId=selectedMaskId;
  gpu.selectView(uvTab?'uv':'3d',$('channel-view').value);
  gpu.controls.enabled=tool==='orbit'&&!uvTab;
 }
