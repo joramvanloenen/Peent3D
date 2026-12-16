@@ -235,6 +235,7 @@ function button(text,click,className=''){
 }
 const expandedLayers=new Set([selected]);
 function renderLayers(){
+ expandedLayers.add(selected);
  const root=$('layer-list');root.replaceChildren();
  for(let i=layers.length-1;i>=0;i--){
    const layer=layers[i];
