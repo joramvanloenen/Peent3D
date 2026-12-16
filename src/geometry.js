@@ -28,7 +28,7 @@ export async function loadMesh(file) {
     const gltf = await new Promise((resolve, reject) => loader.parse(bytes, '', resolve, reject));
     root = gltf.scene;
   } else throw Error('Supported mesh formats are .obj, .glb and embedded .gltf');
-  return prepareScene(root, file.name);
+  return prepareScene(root, file.name, {deferAnalysis:true});
 }
 
 // Low-cost warning for stacked/overlapping UV islands. A geometry map cannot
@@ -66,7 +66,7 @@ export function estimateUVOverlap(geometry, gridSize=96, maxTriangles=20000) {
   return total?Math.min(1,overlap/total):0;
 }
 
-export function prepareScene(root, name = 'Untitled') {
+export function prepareScene(root, name = 'Untitled', {deferAnalysis=false} = {}) {
   root.updateMatrixWorld(true);
   const meshes = [];
   root.traverse(child => {
@@ -139,11 +139,28 @@ export function prepareScene(root, name = 'Untitled') {
   attr.needsUpdate = true;
   g.computeBoundingBox();
   g.computeBoundingSphere();
+  const result={geometry:g, triangleCount, name, missingUVs, meshCount:meshes.length,
+    edgeStats:null,uvOverlap:null,signedCurvatureStats:null,analysisReady:false};
+  // Fast import: expensive topology, curvature and UV-overlap checks are only
+  // needed by the mesh-map baker, never to display the mesh.
+  if(!deferAnalysis)prepareBakeGeometry(result);
+  return result;
+}
+
+/** Populate the mesh attributes used by map baking exactly once. */
+export function prepareBakeGeometry(result){
+  if(result.analysisReady)return result;
+  const g=result.geometry;
   computeCurvature(g);
   const signedCurvatureStats=bakeSignedMeanCurvature(g);
-  const edgeStats=addTopologyEdgeData(g);
-  const uvOverlap=missingUVs?0:estimateUVOverlap(g);
-  return {geometry:g, triangleCount, name, missingUVs, meshCount:meshes.length,edgeStats,uvOverlap,signedCurvatureStats:{uniqueVertices:signedCurvatureStats.uniqueVertices,normalization:signedCurvatureStats.normalization}};
+  result.edgeStats=addTopologyEdgeData(g);
+  result.uvOverlap=result.missingUVs?0:estimateUVOverlap(g);
+  result.signedCurvatureStats={
+    uniqueVertices:signedCurvatureStats.uniqueVertices,
+    normalization:signedCurvatureStats.normalization
+  };
+  result.analysisReady=true;
+  return result;
 }
 
 function computeCurvature(g) {
