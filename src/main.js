@@ -163,7 +163,7 @@ const materialBrowser=createMaterialBrowser({
    gpu.layers=layers;
    gpu.clearLayerImages();
    for(const layer of layers)if(layer.imageData)await gpu.setLayerImage(layer);
-   selected=fresh.at(-1)?.id||layers.at(-1)?.id;
+   selected=fresh.at(-1)?.id||layers.at(-1)?.id;expandedLayers.add(selected);
    selectedMaskId=currentLayer()?.masks?.[0]?.id;
    gpu.selectedLayerId=selected;
    gpu.dirtyFrom=0;
@@ -235,7 +235,6 @@ function button(text,click,className=''){
 }
 const expandedLayers=new Set([selected]);
 function renderLayers(){
- expandedLayers.add(selected);
  const root=$('layer-list');root.replaceChildren();
  for(let i=layers.length-1;i>=0;i--){
    const layer=layers[i];
@@ -638,7 +637,7 @@ function normalizeLayerMasksIfMissing(layer){
 function addLayer(template={}){
   const layer=newLayer(template);
   const i=layers.findIndex(l=>l.id===selected);
-  layers.splice(i+1,0,layer);selected=layer.id;selectedMaskId=layer.masks[0]?.id;
+  layers.splice(i+1,0,layer);selected=layer.id;expandedLayers.add(selected);selectedMaskId=layer.masks[0]?.id;
   mark(Math.max(0,i+1));renderLayers();renderProperties();
 }
 function moveLayer(amount){
@@ -898,7 +897,7 @@ $('project-file').onchange=async e=>{
     layers=data.layers.map(l=>newLayer(l));
     nextMaskId=Math.max(nextMaskId,...layers.flatMap(l=>l.masks.map(m=>Number(m.id.split('-').at(-1))||0)))+1;
     nextId=Math.max(nextId,...layers.map(l=>Number(l.id.split('-').at(-1))||0))+1;
-    selected=layers.at(-1)?.id;selectedMaskId=layers.at(-1)?.masks?.[0]?.id;
+    selected=layers.at(-1)?.id;expandedLayers.add(selected);selectedMaskId=layers.at(-1)?.masks?.[0]?.id;
     gpu.layers=layers;
     gpu.clearLayerImages();
     for(const layer of layers)if(layer.imageData)await gpu.setLayerImage(layer);
