@@ -73,46 +73,58 @@ export function prepareScene(root, name = 'Untitled', {deferAnalysis=false} = {}
     if (child.isMesh && child.geometry?.getAttribute('position')) meshes.push(child);
   });
   if (!meshes.length) throw Error('The file does not contain any triangle meshes.');
-  const positions = [], normals = [], uvs = [], ids = [], meshIDs = [];
-  let meshId = 0, missingUVs = false, triangleCount = 0;
-  for (const mesh of meshes) {
-    let geometry = mesh.geometry.clone();
-    if (geometry.index) geometry = geometry.toNonIndexed();
+  // Allocate exact-size GPU-ready buffers instead of growing five arrays of
+  // boxed JS numbers (which caused large allocations and GC pauses on import).
+  const vertexCount=meshes.reduce((sum,m)=>sum+(m.geometry.index?.count??m.geometry.getAttribute('position').count),0);
+  const positions=new Float32Array(vertexCount*3);
+  const normals=new Float32Array(vertexCount*3);
+  const uvs=new Float32Array(vertexCount*2);
+  const ids=new Float32Array(vertexCount);
+  const meshIDs=new Float32Array(vertexCount);
+  let meshId=0, missingUVs=false, triangleCount=0, offset=0;
+  for(const mesh of meshes){
+    const original=mesh.geometry;
+    // Never modify imported geometry; bake attributes are built on a flattened copy.
+    let geometry=original.index?original.toNonIndexed():original.clone();
     geometry.applyMatrix4(mesh.matrixWorld);
-    if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
-    const p = geometry.getAttribute('position');
-    const n = geometry.getAttribute('normal');
-    const uv = geometry.getAttribute('uv');
-    const triangles = Math.floor(p.count / 3);
-    if (!uv) missingUVs = true;
-    const cols = Math.ceil(Math.sqrt(triangles));
-    const materialGroups = geometry.groups || [];
-    for (let t = 0; t < triangles; t++) {
-      const group = materialGroups.find(g => t * 3 >= g.start && t * 3 < g.start + g.count);
-      const materialId = meshId * 16 + (group?.materialIndex || 0);
-      for (let corner = 0; corner < 3; corner++) {
-        const i = t * 3 + corner;
-        positions.push(p.getX(i), p.getY(i), p.getZ(i));
-        normals.push(n.getX(i), n.getY(i), n.getZ(i));
-        if (uv) uvs.push(uv.getX(i), uv.getY(i));
-        else {
-          // Triangle-atlas fallback keeps UVs unique. Supply authored UVs for high quality.
-          const cx = t % cols, cy = Math.floor(t / cols);
-          const tx = [0.08, 0.92, 0.08][corner];
-          const ty = [0.08, 0.08, 0.92][corner];
-          uvs.push((cx + tx) / cols, (cy + ty) / cols);
+    if(!geometry.getAttribute('normal'))geometry.computeVertexNormals();
+    const p=geometry.getAttribute('position');
+    const n=geometry.getAttribute('normal');
+    const uv=geometry.getAttribute('uv');
+    const triangles=Math.floor(p.count/3);
+    if(!uv)missingUVs=true;
+    const cols=Math.ceil(Math.sqrt(triangles));
+    const groups=geometry.groups.slice().sort((a,b)=>a.start-b.start);
+    let groupIndex=0;
+    for(let t=0;t<triangles;t++){
+      const groupOffset=t*3;
+      while(groupIndex<groups.length && groupOffset>=groups[groupIndex].start+groups[groupIndex].count)groupIndex++;
+      const group=groups[groupIndex];
+      const materialId=meshId*16+(group && groupOffset>=group.start ? group.materialIndex||0 : 0);
+      for(let corner=0;corner<3;corner++){
+        const i=t*3+corner,j=offset+i;
+        const v3=j*3,v2=j*2;
+        positions[v3]=p.getX(i);positions[v3+1]=p.getY(i);positions[v3+2]=p.getZ(i);
+        normals[v3]=n.getX(i);normals[v3+1]=n.getY(i);normals[v3+2]=n.getZ(i);
+        if(uv){uvs[v2]=uv.getX(i);uvs[v2+1]=uv.getY(i);}
+        else{
+          // Triangle-atlas fallback keeps UVs unique.
+          const cx=t%cols,cy=Math.floor(t/cols);
+          uvs[v2]=(cx+[.08,.92,.08][corner])/cols;
+          uvs[v2+1]=(cy+[.08,.08,.92][corner])/cols;
         }
-        ids.push(materialId);meshIDs.push(meshId);
+        ids[j]=materialId;meshIDs[j]=meshId;
       }
     }
-    triangleCount += triangles;
+    offset+=p.count;
+    triangleCount+=triangles;
     meshId++;
     geometry.dispose();
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   // Per-triangle UV centroid lets the baker expand raster coverage ~0.7 texel,
   // capturing subpixel-thin corners without moving any actual geometry or
   // changing the UVs of the visible model.
@@ -123,8 +135,8 @@ export function prepareScene(root, name = 'Untitled', {deferAnalysis=false} = {}
     for(let k=0;k<3;k++){centroids[i+k*2]=x;centroids[i+k*2+1]=y;}
   }
   g.setAttribute('aUvCentroid',new THREE.BufferAttribute(centroids,2));
-  g.setAttribute('aId', new THREE.Float32BufferAttribute(ids, 1));
-  g.setAttribute('aMeshId',new THREE.Float32BufferAttribute(meshIDs,1));
+  g.setAttribute('aId', new THREE.BufferAttribute(ids, 1));
+  g.setAttribute('aMeshId',new THREE.BufferAttribute(meshIDs,1));
   g.computeBoundingBox();
   const bounds = g.boundingBox.clone();
   const center = bounds.getCenter(new THREE.Vector3());
