@@ -12,7 +12,9 @@ export function buildUVPicker(geometry,{resolution=64}={}){
    const i=t*3,a=[uv.getX(i),uv.getY(i)],b=[uv.getX(i+1),uv.getY(i+1)],c=[uv.getX(i+2),uv.getY(i+2)];
    const minX=cellsFor(Math.min(a[0],b[0],c[0])),maxX=cellsFor(Math.max(a[0],b[0],c[0]));
    const minY=cellsFor(Math.min(a[1],b[1],c[1])),maxY=cellsFor(Math.max(a[1],b[1],c[1]));
-   if((maxX-minX+1)*(maxY-minY+1)>resolution*resolution*.8)continue;
+   // Even a very large UV triangle must remain paintable. Previously the
+   // grid skipped triangles covering >80% of the atlas, leaving entire mesh
+   // faces impossible to paint in UV view.
    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++)cells[y*resolution+x].push(t);
  }
  const point=new THREE.Vector3(),n=new THREE.Vector3();
