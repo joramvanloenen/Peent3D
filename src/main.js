@@ -480,7 +480,9 @@ function renderProperties(){
    description.textContent=maskDescription[effect.mask]||'';root.append(description);
    dropdown('Combine','combine',[
      ['Replace','replace'],['Multiply','multiply'],['Add','add'],
-     ['Subtract','subtract'],['Max','max'],['Min','min']
+     ['Subtract','subtract'],['Max','max'],['Min','min'],
+     ['Screen','screen'],['Overlay','overlay'],['Difference','difference'],
+     ['Darken','darken'],['Lighten','lighten']
    ],effect,null,false);
    slider('Mask opacity','opacity',0,1,.01,effect,false);
    // Edge types use minimum geometric dihedral angle. Other generators

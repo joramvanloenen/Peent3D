@@ -33,7 +33,7 @@ const allowedParameters=[
  'density','length','width','direction','gravity','cavity','aoProtect','topBias',
  'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity'
 ];
-const blends=new Set(['replace','multiply','add','subtract','max','min']);
+const blends=new Set(['replace','multiply','add','subtract','max','min','screen','overlay','difference','darken','lighten']);
 function sanitizeMask(effect){
  if(!effect||!Number.isInteger(effect.mask)||effect.mask<0||effect.mask>13)return null;
  const clean={mask:effect.mask,combine:blends.has(effect.combine)?effect.combine:'multiply',

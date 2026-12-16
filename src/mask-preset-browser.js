@@ -86,6 +86,11 @@ function compositePreview(masks,x,y){
     case 'replace':value=value*(1-a)+v*a;break;
     case 'add':value=Math.min(1,value+v*a);break;
     case 'subtract':value=value*(1-v*a);break;
+    case 'screen':value=value*(1-a)+a*(1-(1-value)*(1-v));break;
+    case 'overlay':value=value*(1-a)+a*(value<.5?2*value*v:1-2*(1-value)*(1-v));break;
+    case 'difference':value=value*(1-a)+a*Math.abs(value-v);break;
+    case 'darken':value=value*(1-a)+a*Math.min(value,v);break;
+    case 'lighten':value=value*(1-a)+a*Math.max(value,v);break;
     case 'max':value=Math.max(value,v*a);break;
     case 'min':value=Math.min(value,1-(1-v)*a);break;
     default:value=value*(1-a+a*v);break;

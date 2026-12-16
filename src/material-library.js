@@ -9,7 +9,7 @@ const MASK_NUMBER=['mask','scale','seed','contrast','breakup','breakupScale','br
  'length','width','direction','gravity','cavity','aoProtect','topBias',
  'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity','opacity'];
 const LAYER_NUMBER=['roughness','metallic','height','opacity','scale','variation','seed'];
-const VALID_COMBINE=new Set(['multiply','add','subtract','replace','max','min']);
+const VALID_COMBINE=new Set(['multiply','add','subtract','replace','max','min','screen','overlay','difference','darken','lighten']);
 const VALID_PROJECTION=new Set(['triplanar','uv']);
 const asText=(value,max=80)=>String(value??'').trim().slice(0,max);
 const allowedImage=data=>data===null||data===undefined||
