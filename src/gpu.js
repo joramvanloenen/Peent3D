@@ -13,6 +13,7 @@ import rayFrag from './shaders/ray.frag.glsl?raw';
 import layerFrag from './shaders/layer.frag.glsl?raw';
 import smartFrag from './shaders/smart.frag.glsl?raw';
 import brushFrag from './shaders/brush.frag.glsl?raw';
+import maskPaintFrag from './shaders/mask-paint.frag.glsl?raw';
 import normalFrag from './shaders/normal.frag.glsl?raw';
 import copyFrag from './shaders/copy.frag.glsl?raw';
 import padFrag from './shaders/pad.frag.glsl?raw';
@@ -76,6 +77,9 @@ export class PeentGPU {
     this.size=2048;this.sampleCount=16;this.rayDistance=.35;
     this.maps={};this.composites=[];this.padded={};this.paintMasks=new Map();this.smartMasks=new Map();
     this.effectMasks=new Map();this.dirtyEffects=new Set();this.edgeMaps=new Map();this.imageTextures=new Map();
+    this.effectPaintMasks=new Map();this.effectPaintComposites=new Map();
+    this.dirtyPaintEffects=new Set();this.paintUndo=[];this.paintRedo=[];
+    this.brushScratch=null;this.brushMaterial=null;this.maskPaintMaterial=null;
     this.whiteTexture=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);this.whiteTexture.needsUpdate=true;
     this.dirtyFrom=0;
     this.seamFixEnabled=true;this.seamFixWidth=3.5;
@@ -129,6 +133,10 @@ export class PeentGPU {
     disposeTargets(this.padded);this.padded={};
     for(const rt of this.smartMasks.values())rt.dispose();this.smartMasks.clear();
     for(const rt of this.effectMasks.values())rt.dispose();this.effectMasks.clear();this.dirtyEffects.clear();
+    for(const rt of this.effectPaintMasks.values())rt.dispose();this.effectPaintMasks.clear();
+    for(const rt of this.effectPaintComposites.values())rt.dispose();this.effectPaintComposites.clear();this.dirtyPaintEffects.clear();
+    this.brushScratch?.dispose();this.brushScratch=null;
+    this._clearPaintHistory();
     this.maskScratch?.dispose();this.maskScratch=null;
     this.seamStitchMaterial?.dispose();this.seamStitchMaterial=null;
     this.seamCopyMaterial?.dispose();this.seamCopyMaterial=null;
@@ -317,13 +325,31 @@ export class PeentGPU {
     this.renderer.setClearColor(0x11151c,1);
     this.markDirty(Math.max(0,this.layers.findIndex(x=>x.id===layer.id)));
   }
+  _paintOverride(effect,width,generated){
+    const paint=this.effectPaintMasks.get(effect.id);
+    if(!paint)return generated;
+    let rt=this.effectPaintComposites.get(effect.id);
+    if(rt&&rt.width!==width){rt.dispose();rt=null;this.effectPaintComposites.delete(effect.id);}
+    if(!rt){rt=target(width);this.effectPaintComposites.set(effect.id,rt);this.dirtyPaintEffects.add(effect.id);}
+    if(!this.dirtyPaintEffects.has(effect.id))return rt.texture;
+    if(!this.maskPaintMaterial)this.maskPaintMaterial=shader(quadVert,maskPaintFrag,{
+      uGenerated:U(generated),uPaintOverride:U(paint.texture)
+    });
+    this.maskPaintMaterial.uniforms.uGenerated.value=generated;
+    this.maskPaintMaterial.uniforms.uPaintOverride.value=paint.texture;
+    this._draw(this.maskPaintMaterial,rt);
+    rt.texture.minFilter=THREE.LinearFilter;
+    rt.texture.magFilter=THREE.LinearFilter;
+    this.dirtyPaintEffects.delete(effect.id);
+    return rt.texture;
+  }
   _renderEffect(layer,effect,bounds,width){
     if(effect.mask===0)return this.whiteTexture;
     const key=effect.id;
     let rt=this.effectMasks.get(key);
     if(rt && rt.width!==width){rt.dispose();this.effectMasks.delete(key);rt=null;}
     if(!rt){rt=target(width);this.effectMasks.set(key,rt);this.dirtyEffects.add(key);}
-    if(!this.dirtyEffects.has(key))return rt.texture;
+    if(!this.dirtyEffects.has(key))return this._paintOverride(effect,width,rt.texture);
     if(!this.smartMaterial){
       const names=['uPosition','uNormal','uEdges','uAO','uThickness','uCurvature','uSignedMeanCurvature','uTriangleIndex','uRunoffSegments','uRunoffWidth','uRunoffStride',
         'uMask','uInvert','uSeed','uScale','uContrast','uBreakup',
@@ -364,7 +390,8 @@ export class PeentGPU {
     rt.texture.magFilter=THREE.LinearFilter;
     rt.texture.minFilter=THREE.LinearFilter;
     this.dirtyEffects.delete(key);
-    return rt.texture;
+    this.dirtyPaintEffects.add(key);
+    return this._paintOverride(effect,width,rt.texture);
   }
   _stitchScalarMap(out,width){
     if(!this.seamFixEnabled||!this.uvSeams?.stats.directionalLinks)return;
@@ -543,6 +570,10 @@ export class PeentGPU {
     const masksActive=new Set(layers.flatMap(layer=>(layer.masks||[layer]).map(effect=>effect.id)));
     for(const [id,rt] of this.effectMasks)if(!masksActive.has(id)){rt.dispose();this.effectMasks.delete(id);this.dirtyEffects.delete(id);}
     for(const [id,rt] of this.paintMasks)if(!active.has(id)){rt.dispose();this.paintMasks.delete(id);}
+    for(const [id,rt] of this.effectPaintMasks)if(!masksActive.has(id)){
+      rt.dispose();this.effectPaintMasks.delete(id);this.dirtyPaintEffects.delete(id);
+    }
+    for(const [id,rt] of this.effectPaintComposites)if(!masksActive.has(id)){rt.dispose();this.effectPaintComposites.delete(id);}
     if(interactive){
       for(const name of activeChannels)this.dirtyChannels.delete(name);
       this.dirtyFrom=this.dirtyChannels.size?start:layers.length;
@@ -646,23 +677,121 @@ export class PeentGPU {
     if(!hit)return null;
     return {point:hit.point.clone(),normal:hit.face.normal.clone()};
   }
-  paint(layer,hit,erase=false,radius=.15,hardness=.55,strength=.7){
-    if(!layer||!hit||!this.maps.position)return;
-    const src=this._mask(layer);
-    const dst=target(this.size);
-    const mat=shader(quadVert,brushFrag,{
-      uPrevious:U(src.texture),uPosition:U(this.maps.position.texture),
-      uNormal:U(this.maps.worldNormal.texture),
-      uPoint:U(hit.point),uBrushNormal:U(hit.normal),
-      uRadius:U(radius),uHardness:U(hardness),uStrength:U(strength),
-      uValue:U(erase?0:1)
-    });
-    this._draw(mat,dst);mat.dispose();
-    src.dispose();
-    this.paintMasks.set(layer.id,dst);
-    const index=this.layers.findIndex(x=>x.id===layer.id);
-    this.dirtyFrom=Math.min(this.dirtyFrom,Math.max(0,index));
+  _effectPaintMask(id){
+    if(this.effectPaintMasks.has(id))return this.effectPaintMasks.get(id);
+    const rt=target(this.size);
+    this.renderer.setRenderTarget(rt);
+    this.renderer.setClearColor(0x000000,0);
+    this.renderer.clear(true,true,true);
+    this.renderer.setRenderTarget(null);
+    this.renderer.setClearColor(0x11151c,1);
+    rt.texture.minFilter=THREE.LinearFilter;rt.texture.magFilter=THREE.LinearFilter;
+    this.effectPaintMasks.set(id,rt);
+    return rt;
   }
+  _clearPaintHistory(){
+    for(const h of [...this.paintUndo,...this.paintRedo])h.rt.dispose();
+    this.paintUndo.length=0;this.paintRedo.length=0;
+  }
+  _copyTarget(source){
+    const dest=target(this.size);
+    const mat=shader(quadVert,copyFrag,{uTexture:U(source.texture),uMode:U(0)});
+    this._draw(mat,dest);mat.dispose();
+    return dest;
+  }
+  beginPaintStroke(layer,maskId=null){
+    if(!layer||!this.maps.position)return;
+    const source=maskId?this._effectPaintMask(maskId):this._mask(layer);
+    this.paintUndo.push({layerId:layer.id,maskId,rt:this._copyTarget(source)});
+    while(this.paintUndo.length>6)this.paintUndo.shift().rt.dispose();
+    for(const entry of this.paintRedo)entry.rt.dispose();
+    this.paintRedo.length=0;
+  }
+  _restorePaintEntry(entry,destination){
+    const map=entry.maskId?this.effectPaintMasks:this.paintMasks;
+    const previous=map.get(entry.maskId||entry.layerId);
+    map.set(entry.maskId||entry.layerId,entry.rt);
+    if(previous)destination.push({...entry,rt:previous});
+    const index=this.layers.findIndex(l=>l.id===entry.layerId);
+    if(entry.maskId)this.dirtyPaintEffects.add(entry.maskId);
+    this.markDirty(Math.max(0,index),{smart:!!entry.maskId,maskId:entry.maskId,effectChanged:false});
+  }
+  undoPaint(){
+    const entry=this.paintUndo.pop();if(!entry)return false;
+    this._restorePaintEntry(entry,this.paintRedo);return true;
+  }
+  redoPaint(){
+    const entry=this.paintRedo.pop();if(!entry)return false;
+    this._restorePaintEntry(entry,this.paintUndo);return true;
+  }
+  clearEffectPaint(layer,maskId,value=null){
+    const existing=this.effectPaintMasks.get(maskId);
+    if(existing){existing.dispose();this.effectPaintMasks.delete(maskId);}
+    if(value!==null){
+      const rt=this._effectPaintMask(maskId);
+      this.renderer.setRenderTarget(rt);
+      this.renderer.setClearColor(new THREE.Color(value,value,value),1);
+      this.renderer.clear(true,true,true);
+      this.renderer.setRenderTarget(null);
+      this.renderer.setClearColor(0x11151c,1);
+    }
+    this.dirtyPaintEffects.add(maskId);
+    this.markDirty(Math.max(0,this.layers.indexOf(layer)),{smart:true,maskId,effectChanged:false});
+  }
+  paint(layer,hit,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
+    this.paintDabs(layer,[hit],erase,radius,hardness,strength,options);
+  }
+  paintDabs(layer,dabs,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
+    if(!layer||!dabs?.length||!this.maps.position)return;
+    const maskId=options.maskId||null;
+    const map=maskId?this.effectPaintMasks:this.paintMasks;
+    const id=maskId||layer.id;
+    const source=maskId?this._effectPaintMask(maskId):this._mask(layer);
+    if(!this.brushScratch||this.brushScratch.width!==this.size){
+      this.brushScratch?.dispose();this.brushScratch=target(this.size);
+    }
+    if(!this.brushMaterial){
+      this.brushMaterial=shader(quadVert,brushFrag,{
+        uPrevious:U(source.texture),uPosition:U(this.maps.position.texture),
+        uNormal:U(this.maps.worldNormal.texture),
+        uPoints:U(Array.from({length:16},()=>new THREE.Vector3())),
+        uNormals:U(Array.from({length:16},()=>new THREE.Vector3(0,1,0))),
+        uPressures:U(new Float32Array(16)),uCount:U(0),
+        uRadius:U(radius),uHardness:U(hardness),uStrength:U(strength),
+        uGrain:U(0),uSeed:U(0),uBrushShape:U(0),uEditMode:U(0),uValue:U(1)
+      });
+    }
+    const u=this.brushMaterial.uniforms;
+    u.uPosition.value=this.maps.position.texture;
+    u.uNormal.value=this.maps.worldNormal.texture;
+    u.uRadius.value=radius;u.uHardness.value=hardness;u.uStrength.value=strength;
+    u.uGrain.value=options.grain??0;
+    u.uSeed.value=options.seed??0;
+    u.uBrushShape.value=options.shape??0;
+    u.uEditMode.value=maskId?(options.restore?2:1):0;
+    u.uValue.value=erase?0:1;
+    let current=source;
+    for(let start=0;start<dabs.length;start+=16){
+      const chunk=dabs.slice(start,start+16);
+      u.uCount.value=chunk.length;
+      for(let i=0;i<chunk.length;i++){
+        const dab=chunk[i];
+        u.uPoints.value[i].copy(dab.point);
+        u.uNormals.value[i].copy(dab.normal);
+        u.uPressures.value[i]=dab.pressure??1;
+      }
+      u.uPrevious.value=current.texture;
+      this._draw(this.brushMaterial,this.brushScratch);
+      const old=current;
+      current=this.brushScratch;
+      this.brushScratch=old;
+    }
+    map.set(id,current);
+    if(maskId)this.dirtyPaintEffects.add(maskId);
+    this.markDirty(Math.max(0,this.layers.indexOf(layer)),{smart:!!maskId,
+      maskId,effectChanged:false});
+  }
+
   async mapPNG(rt,mode=0){
     const tex=rt?.texture;
     if(!tex)throw Error('No texture available. Bake the mesh first.');
@@ -725,11 +854,15 @@ export class PeentGPU {
   async capturePaintMasks(){
     const masks={};
     for(const [id,rt] of this.paintMasks.entries())masks[id]=Array.from(await this.mapPNG(rt,2));
+    // Backward compatible project save: effect IDs are distinct from layer IDs.
+    for(const [id,rt] of this.effectPaintMasks.entries())masks[id]=Array.from(await this.mapPNG(rt,0));
     return masks;
   }
   async restorePaintMasks(masks){
     for(const [id,bytes] of Object.entries(masks||{})){
-      if(!this.layers.find(l=>l.id===id))continue;
+      const layer=this.layers.find(l=>l.id===id);
+      const effect=this.layers.some(l=>(l.masks||[]).some(e=>e.id===id));
+      if(!layer&&!effect)continue;
       const blob=new Blob([new Uint8Array(bytes)],{type:'image/png'});
       const bitmap=await createImageBitmap(blob);
       const tex=new THREE.Texture(bitmap);
@@ -738,8 +871,9 @@ export class PeentGPU {
       const rt=target(this.size);
       const mat=shader(quadVert,copyFrag,{uTexture:U(tex),uMode:U(0)});
       this._draw(mat,rt);mat.dispose();tex.dispose();bitmap.close();
-      this.paintMasks.get(id)?.dispose();
-      this.paintMasks.set(id,rt);
+      const store=effect?this.effectPaintMasks:this.paintMasks;
+      store.get(id)?.dispose();store.set(id,rt);
+      if(effect)this.dirtyPaintEffects.add(id);
     }
     this.dirtyFrom=0;this.compose();
   }
@@ -757,6 +891,10 @@ export class PeentGPU {
     this.padScratch?.dispose();
     this.clearLayerImages();this.whiteTexture.dispose();
     for(const rt of this.paintMasks.values())rt.dispose();
+    for(const rt of this.effectPaintMasks.values())rt.dispose();
+    for(const rt of this.effectPaintComposites.values())rt.dispose();
+    this._clearPaintHistory();this.brushScratch?.dispose();
+    this.brushMaterial?.dispose();this.maskPaintMaterial?.dispose();
     this.bvh?.dispose();this.normalResult?.dispose();
     this.controls.dispose();this.renderer.dispose();
   }
