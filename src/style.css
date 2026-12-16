@@ -249,3 +249,43 @@ input[type=range]{cursor:pointer}
  .material-browser-toolbar,.material-browser-categories{padding-left:12px;padding-right:12px}
  .material-browser-save-form{padding:8px;flex-wrap:wrap}
 }
+
+/* Layers & masks editor: visually separate material channels and their
+   individual paint/procedural masks, matching familiar texture-paint UIs. */
+.layer-list{display:flex;flex-direction:column;gap:2px}
+.layer{min-height:59px;display:flex;align-items:center;gap:7px;padding:8px;
+ border:1px solid #3d3d3d;border-radius:4px;background:#303030}
+.layer.selected{border-color:#d9915c;background:#3c342f}
+.layer-expand{flex:0 0 19px!important;min-width:0!important;padding:4px!important;
+ color:#bea993;font-size:15px;border:none!important;background:transparent!important}
+.layer .eye{flex:0 0 23px!important;min-width:23px!important;padding:3px!important}
+.layer .swatch{flex:none!important;width:38px;height:38px;border:1px solid #777;
+ box-shadow:inset 0 0 0 3px #ffffff18;border-radius:3px}
+.layer-meta{display:grid;grid-template-columns:1fr 78px 43px;align-items:center;gap:6px;min-width:0;flex:1}
+.layer-meta .label{font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e5e2df}
+.layer-blend{min-width:0;width:78px;font-size:10px;height:26px;padding:4px;background:#272727}
+.layer-opacity{min-width:0;width:43px!important;font-size:11px;text-align:right;padding:4px!important;background:#282828;color:#dfc4ae}
+.layer-mask-row{display:flex;align-items:center;gap:7px;min-height:34px;
+ margin:0 0 3px 25px;padding:5px 8px;border:1px solid #353535;
+ border-left:2px solid #665244;border-radius:3px;background:#272727;
+ color:#d5ceca;font-size:11px;cursor:pointer}
+.layer-mask-row:hover{background:#39302b;border-color:#956841}
+.layer-mask-row.selected{background:#453426;border-color:#d58b54;box-shadow:inset 0 0 0 1px #e4a36a33}
+.layer-mask-row .eye{border:0!important;background:transparent!important;padding:1px 5px!important}
+.layer-mask-row .mask-glyph{display:grid;place-items:center;flex:none;width:23px;height:23px;
+ border:1px solid #737373;border-radius:3px;background:#1f1f1f;color:#ddd}
+.layer-mask-row .mask-row-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layer-mask-row small{color:#999;font-size:10px;white-space:nowrap}
+.paint-target-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.paint-target-tabs button{font-size:11px;min-width:0;text-align:center;padding:9px 5px}
+.paint-target-tabs button.selected{border-color:#d9915c!important;background:#65452e;color:#ffe1c9}
+.paint-target-tabs button:disabled{opacity:.42}
+.brush-shortcuts{display:flex;gap:5px;flex-wrap:wrap;margin:10px 0}
+.brush-shortcuts button{flex:1 1 70px;min-width:0;font-size:10px}
+#brush-preset{width:100%;min-width:0}
+#tool-restore.active{background:#875a36;color:#fff4e8}
+@media(max-width:1450px){
+ .layer-meta{grid-template-columns:1fr 60px 40px;gap:3px}
+ .layer-blend{width:60px;font-size:9px}
+ .layer-opacity{width:40px!important}
+}
