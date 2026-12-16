@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {buildBVH} from './geometry.js';
+import {buildBVH,prepareBakeGeometry} from './geometry.js';
 import {buildEdgeNeighborhood} from './edge.js';
 import {buildRunoffAtlas} from './runoff.js';
 import {buildUVSeamAtlas} from './seams.js';
@@ -119,9 +119,12 @@ export class PeentGPU {
     if(this.uvMesh)this.uvScene.remove(this.uvMesh);
     this.bvh?.dispose();
     this.features?.dispose();this.runoff?.dispose();this.uvSeams?.dispose();
-    this.features=buildEdgeNeighborhood(result.geometry);
-    this.runoff=buildRunoffAtlas(result.geometry);
-    this.uvSeams=buildUVSeamAtlas(result.geometry);
+    // Loading a mesh must not spend seconds building baking-only atlases.
+    // These are created on demand by bake(), not by the viewport.
+    this.features=null;
+    this.runoff=null;
+    this.uvSeams=null;
+    this.bvh=null;
     const geometry=result.geometry;
     if(!geometry.getAttribute('aTriangleId')){
       const data=new Float32Array(geometry.getAttribute('position').count);
@@ -146,7 +149,7 @@ export class PeentGPU {
     this.normalResult?.dispose();this.normalResult=null;
     for(const rt of this.paintMasks.values())rt.dispose();
     this.paintMasks.clear();
-    this.uvPicker=buildUVPicker(result.geometry);
+    this.uvPicker=null;
     this.model=result;
     // Keep the reference grid BELOW the model instead of cutting through geometry.
     this.grid.position.y=result.geometry.boundingBox.min.y-.05;
@@ -156,7 +159,6 @@ export class PeentGPU {
     this.uvMesh=new THREE.Mesh(result.geometry,null);
     this.uvMesh.frustumCulled=false;
     this.uvScene.add(this.uvMesh);
-    this.bvh=buildBVH(result.geometry);
     this.dirtyFrom=0;this.dirtyChannels=new Set(CHANNELS);
     this.dirtySmart.clear();
     this.frame();
@@ -281,6 +283,33 @@ export class PeentGPU {
   }
   async bake(onProgress=()=>{}){
     if(!this.model)throw Error('Load a mesh first');
+    // Build analysis data only when the user explicitly bakes mesh maps.
+    // Yield between major stages so the progress label can actually render.
+    if(!this.model.analysisReady){
+      onProgress('Analyzing mesh curvature and topology…');
+      await new Promise(requestAnimationFrame);
+      prepareBakeGeometry(this.model);
+    }
+    if(!this.features){
+      onProgress('Building feature-edge atlas…');
+      await new Promise(requestAnimationFrame);
+      this.features=buildEdgeNeighborhood(this.model.geometry);
+    }
+    if(!this.runoff){
+      onProgress('Building gravity-flow atlas…');
+      await new Promise(requestAnimationFrame);
+      this.runoff=buildRunoffAtlas(this.model.geometry);
+    }
+    if(!this.uvSeams){
+      onProgress('Building UV seam atlas…');
+      await new Promise(requestAnimationFrame);
+      this.uvSeams=buildUVSeamAtlas(this.model.geometry);
+    }
+    if(!this.bvh){
+      onProgress('Building ray-tracing acceleration structure…');
+      await new Promise(requestAnimationFrame);
+      this.bvh=buildBVH(this.model.geometry);
+    }
     disposeTargets(this.maps);this.maps={};
     for(const rt of this.edgeMaps.values())rt.dispose();this.edgeMaps.clear();
     this.uvBakeMaterial?.dispose();this.uvBakeMaterial=null;
@@ -757,7 +786,8 @@ export class PeentGPU {
     this.markDirty(Math.max(0,this.layers.indexOf(layer)),{smart:true,maskId,effectChanged:false});
   }
   pickUV(clientX,clientY){
-    if(!this.uvPicker||this.view!=='uv')return null;
+    if(this.view!=='uv'||!this.model)return null;
+    if(!this.uvPicker)this.uvPicker=buildUVPicker(this.model.geometry);
     const rect=this.renderer.domElement.getBoundingClientRect();
     const nx=(clientX-rect.left)/rect.width*2-1;
     const ny=1-(clientY-rect.top)/rect.height*2;
