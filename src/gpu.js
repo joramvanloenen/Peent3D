@@ -298,7 +298,7 @@ export class PeentGPU {
   }
   _mask(layer){
     if(this.paintMasks.has(layer.id))return this.paintMasks.get(layer.id);
-    const rt=target(this.size);
+    const rt=target(this.size,THREE.UnsignedByteType);
     this.renderer.setRenderTarget(rt);
     this.renderer.setClearColor(0xffffff,1);
     this.renderer.clear(true,true,true);
@@ -653,7 +653,7 @@ export class PeentGPU {
       id:this.maps.id?.texture,worldNormal:this.maps.worldNormal?.texture,
       elevation:this.maps.elevation?.texture,opacity:this.maps.opacity?.texture,
       smartMask:this.smartMasks.get(this.selectedLayerId)?.texture,
-      selectedEffect:this.effectMasks.get(this.selectedMaskId)?.texture,
+      selectedEffect:this.effectPaintComposites.get(this.selectedMaskId)?.texture||this.effectMasks.get(this.selectedMaskId)?.texture,
       bentNormal:this.maps.bentNormal?.texture
     };
     return outputs[this.channel]||null;

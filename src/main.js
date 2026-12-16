@@ -272,7 +272,7 @@ function renderLayers(){
    row.append(expand,eye,swatch,info);
    row.addEventListener('click',()=>{
      selected=layer.id;selectedMaskId=layer.masks[0]?.id;
-     paintTarget='layer';gpu.selectedLayerId=selected;
+     paintTarget='layer';if(tool==='restore')setTool('paint');gpu.selectedLayerId=selected;
      expandedLayers.add(layer.id);renderLayers();renderProperties();refreshPreview();
    });
    root.append(row);
@@ -282,7 +282,7 @@ function renderLayers(){
    const paintIcon=document.createElement('span');paintIcon.className='mask-glyph';paintIcon.textContent='◩';
    const paintedText=document.createElement('span');paintedText.textContent='Painted layer mask';
    painted.append(paintIcon,paintedText);
-   painted.addEventListener('click',()=>{selected=layer.id;paintTarget='layer';renderLayers();renderProperties();refreshPreview();});
+   painted.addEventListener('click',()=>{selected=layer.id;paintTarget='layer';if(tool==='restore')setTool('paint');renderLayers();renderProperties();refreshPreview();});
    root.append(painted);
    for(const mask of layer.masks){
      const maskRow=document.createElement('div');
