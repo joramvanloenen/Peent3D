@@ -14,6 +14,7 @@ import layerFrag from './shaders/layer.frag.glsl?raw';
 import smartFrag from './shaders/smart.frag.glsl?raw';
 import brushFrag from './shaders/brush.frag.glsl?raw';
 import maskPaintFrag from './shaders/mask-paint.frag.glsl?raw';
+import {buildUVPicker} from './uv-picking.js';
 import normalFrag from './shaders/normal.frag.glsl?raw';
 import copyFrag from './shaders/copy.frag.glsl?raw';
 import padFrag from './shaders/pad.frag.glsl?raw';
@@ -144,6 +145,7 @@ export class PeentGPU {
     this.normalResult?.dispose();this.normalResult=null;
     for(const rt of this.paintMasks.values())rt.dispose();
     this.paintMasks.clear();
+    this.uvPicker=buildUVPicker(result.geometry);
     this.model=result;
     // Keep the reference grid BELOW the model instead of cutting through geometry.
     this.grid.position.y=result.geometry.boundingBox.min.y-.05;
@@ -737,6 +739,15 @@ export class PeentGPU {
     }
     this.dirtyPaintEffects.add(maskId);
     this.markDirty(Math.max(0,this.layers.indexOf(layer)),{smart:true,maskId,effectChanged:false});
+  }
+  pickUV(clientX,clientY){
+    if(!this.uvPicker||this.view!=='uv')return null;
+    const rect=this.renderer.domElement.getBoundingClientRect();
+    const nx=(clientX-rect.left)/rect.width*2-1;
+    const ny=1-(clientY-rect.top)/rect.height*2;
+    const u=(nx/this.viewQuad.scale.x+1)*.5;
+    const v=(ny/this.viewQuad.scale.y+1)*.5;
+    return this.uvPicker.pick(u,v);
   }
   paint(layer,hit,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
     this.paintDabs(layer,[hit],erase,radius,hardness,strength,options);
