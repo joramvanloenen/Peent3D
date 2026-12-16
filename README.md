@@ -2,7 +2,17 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **low-poly meshes**. It runs as an Electron desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.3.3 experimental preview, validated with Windows WebGL2 GUI smoke tests.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.4.0 experimental preview, validated with Windows WebGL2 GUI smoke tests.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+
+## What's new in v0.4.0 — Layers, masks & painting
+
+- **Hierarchical material layers:** expandable material cards show the painted layer mask and each separately selectable smart mask. Adjust blend mode, opacity, visibility, mask order, opacity and combining directly from the layers/inspector UI. Duplicate a complete material layer, including its painted masks.
+- **Non-destructive painted smart masks:** each procedural generator retains its calculated mask and exposes an RGBA paint-override texture. Painting white reveals or black conceals parts of that generator; **Restore generated** erases the override instead of changing generator parameters. Layer-wide painted masks remain independent and editable.
+- **Six paint brushes:** Soft round, Hard round, Chipped/chalk, Spattered dirt, Linear scratch and Fine detail. Control radius, hardness, strength, spacing, grain and jitter. Pen pressure is supported, as are evenly spaced interpolated strokes.
+- **Direct 3D and UV painting:** paint on the model or the UV Map view. UV triangles are indexed in a spatial grid for fast barycentric brush picking. Brush strokes are grouped into 16-dab shader batches, with compact 8-bit GPU mask textures and up to six undo/redo snapshots.
+- **Live material blending:** Normal, Multiply, Screen, Overlay, Add, Subtract, Darken and Lighten on material layers. Procedural mask effects also support Screen, Overlay, Difference, Darken and Lighten on top of Multiply/Add/Subtract/Replace/Max/Min.
+- **Persistent project painting:** smart-mask brush corrections are written to existing .peent project paint-mask slots by independent mask ID and restored on load; materials and procedural smart-mask presets remain reusable.
+- **Keyboard shortcuts:** B white paint, E black paint, R restore procedural detail, V orbit; Ctrl+Z undo stroke and Ctrl+Shift+Z redo.
 
 ## What is implemented
 
@@ -199,3 +209,9 @@ New documents open on an **unwrapped cube**, and the texture resolution defaults
 Some imported meshes have very narrow UV triangles or split UV islands, so a traditional GPU triangle rasterizer can leave uncovered pixels near triangle tips. Peent3D now expands UV raster coverage only for baking (0.72 texture pixels outward from each triangle's UV centroid); the actual 3D geometry and authored UV coordinates are unchanged. Remaining uncovered pixels near an island are filled using validity-aware nearest-neighbor padding before later bakes and sampling. This is distinct from PBR output padding and prevents zero-valued position, normal or AO samples at UV boundaries. Full-resolution raw geometry maps and half-resolution ray maps are both repaired before smart-mask evaluation.
 
 **Ambient occlusion** has its own additional topology-aware seam-stitch pass after ray baking. Smart-mask generators sample its corrected AO texture, using validity-aware bilinear filtering to avoid black fringes where texture filtering overlaps an invalid atlas gutter. The final combined smart-mask seam fix remains enabled and still handles seam boundaries and flipped UV islands. This reduces the visible dark lines and missing mask wedges at connected edges/vertices; it does not magically resolve invalid UV unwraps, overlapping UV islands or entirely degenerate triangles.
+
+## Working with editable smart masks
+
+Select a material and expand it in **Layers & Masks**. Click **Painted layer mask** to paint the visibility of the entire material, or click any individual smart-mask generator to paint corrections only into that generator. Choose B/paint (white), E/erase (black), or R/Restore Generated. The underlying procedural generator remains live: sliders, angle thresholds, blend modes and baked geometry maps are independent of brush strokes. **Clear corrections** discards your painting and returns to the pure procedural mask; **Mask black** and **Mask white** override it with a solid painted mask. **Undo brush** / **Redo** or Ctrl+Z/Ctrl+Shift+Z step through recent strokes.
+
+Brush sliders affect stamping and interpolation without forcing geometry-map rebakes. UV painting uses a triangle spatial grid; multi-dab brush passes reuse shader materials and 8-bit paint render targets, and all four PBR channels share the cached per-layer smart mask. Effects still recomposite on paint changes but baked AO, signed curvature, edge-distance, and runoff fields remain cached.
