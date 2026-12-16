@@ -71,3 +71,21 @@ test('GPU layer shader exposes common blend modes and paint override project per
  assert.match(gpu,/for\(const \[id,rt\] of this\.effectPaintMasks\.entries\(\)\)/);
  assert.match(gpu,/this\.dirtyPaintEffects\.add\(id\)/);
 });
+
+test('mask stacks have familiar blending operations without losing their older modes',()=>{
+ const shader=src('src/shaders/mask-blend.frag.glsl');
+ const gpu=src('src/gpu.js'),library=src('src/mask-presets.js');
+ for(const [mode,index] of [['Screen',7],['Overlay',8],['Difference',9],['Darken',10],['Lighten',11]]){
+   assert.ok(shader.includes('uMode=='+index),'Missing '+mode+' GPU mask blend');
+   assert.ok(gpu.includes("'"+mode.toLowerCase()+"'"),'Missing '+mode+' GPU blend mapping');
+   assert.ok(library.includes("'"+mode.toLowerCase()+"'"),'Missing persistent '+mode+' combine');
+ }
+});
+test('layer duplication copies independently addressed GPU paint maps',()=>{
+ const gpu=src('src/gpu.js'),main=src('src/main.js');
+ assert.match(gpu,/duplicateLayerPaint\(sourceLayer,newLayer\)/);
+ assert.match(gpu,/this\.paintMasks\.set\(newLayer\.id,this\._copyTarget\(src\)\)/);
+ assert.match(gpu,/this\.effectPaintMasks\.set\(next\.id,this\._copyTarget\(painted\)\)/);
+ assert.match(main,/btn-duplicate-layer/);
+ assert.match(main,/source\.masks\.map\(\(\{id,\.\.\.effect\}\)/);
+});
