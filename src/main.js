@@ -5,6 +5,7 @@ import {PeentGPU} from './gpu.js';
 import {createDemoMesh,loadMesh,prepareScene} from './geometry.js';
 import {createMaskPresetBrowser} from './mask-preset-browser.js';
 import {createMaterialBrowser} from './material-browser.js';
+import {BRUSH_PRESETS,findBrushPreset,spacedDabs,strokePressure} from './brush-presets.js';
 
 const $=id=>document.getElementById(id);
 const masks=[
@@ -70,6 +71,9 @@ const MASK_PARAMS=['scale','seed','contrast','breakup','breakupScale','breakupHa
  'length','width','direction','gravity','cavity','aoProtect','topBias','maskInvert',
  'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity'];
 const EDGE_ANGLE_TYPES=new Set([1,2,8,9,10,11]);
+const LAYER_BLENDS=[['Normal','normal'],['Multiply','multiply'],['Screen','screen'],
+ ['Overlay','overlay'],['Add','add'],['Subtract','subtract'],
+ ['Darken','darken'],['Lighten','lighten']];
 function createMaskEntry(type=1,partial={},legacy=false){
  const defaults={...PARAM_DEFAULTS,...(GENERATOR_DEFAULTS[type]||{}),
    angleThreshold:EDGE_ANGLE_TYPES.has(type)?20:180};
@@ -101,7 +105,7 @@ function newLayer(partial={}){
  const layer={
   id:'layer-'+nextId++,name:'New material',color:'#888888',
   ...PARAM_DEFAULTS,...(GENERATOR_DEFAULTS[mask]||{}),
-  projection:'triplanar',mask,imageData:null,visible:true,
+  projection:'triplanar',mask,imageData:null,visible:true,blendMode:'normal',
   seed:Math.random()*100,...partial
  };
  if(Array.isArray(partial.masks))normalizeLayerMasks(layer);
@@ -115,12 +119,16 @@ let layers=[newLayer(presets[0]),newLayer(presets[1]),newLayer(presets[2]),newLa
 let selected=layers.at(-1)?.id;
 let selectedMaskId=layers.at(-1)?.masks?.[0]?.id;
 let tool='orbit',uvTab=false,painting=false,lastPaintPoint=null;
-let brushRadius=.17,brushHardness=.55,brushStrength=.72;
-const BRUSH_DEFAULTS={brushRadius:.17,brushHardness:.55,brushStrength:.72};
+let paintTarget='layer',strokeLayerId=null,strokeMaskId=null,strokeLastHit=null;
+let paintQueue=[],paintRAF=0,paintSeed=0;
+let brushPreset='soft',brushShape=0,brushRadius=.17,brushHardness=.17,brushStrength=.48;
+let brushGrain=0,brushSpacing=.23,brushJitter=0;
+const BRUSH_DEFAULTS={brushRadius:.17,brushHardness:.17,brushStrength:.48,
+ brushGrain:0,brushSpacing:.23,brushJitter:0};
 let scheduled=false,busy=false,settleTimer=null,sliderDragging=0;
 const PREVIEW_SETTLE_MS=210;
 const channelForField={color:'baseColor',roughness:'roughness',metallic:'metalness',height:'height'};
-const materialFields=new Set(['color','roughness','metallic','height','opacity','visible','name','projection','variation']);
+const materialFields=new Set(['color','roughness','metallic','height','opacity','visible','name','projection','variation','blendMode']);
 let imageTarget=null;
 const imageFile=document.createElement('input');
 imageFile.type='file';imageFile.accept='image/png,image/jpeg,image/webp';imageFile.hidden=true;
