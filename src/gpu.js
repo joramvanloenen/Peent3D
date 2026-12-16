@@ -326,7 +326,7 @@ export class PeentGPU {
     this.renderer.clear(true,true,true);
     this.renderer.setRenderTarget(null);
     this.renderer.setClearColor(0x11151c,1);
-    this.markDirty(Math.max(0,this.layers.findIndex(x=>x.id===layer.id)));
+    this.markDirty(Math.max(0,this.layers.findIndex(x=>x.id===layer.id)),{smart:false});
   }
   _paintOverride(effect,width,generated){
     const paint=this.effectPaintMasks.get(effect.id);

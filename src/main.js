@@ -128,7 +128,7 @@ const BRUSH_DEFAULTS={brushRadius:.17,brushHardness:.17,brushStrength:.48,
 let scheduled=false,busy=false,settleTimer=null,sliderDragging=0;
 const PREVIEW_SETTLE_MS=210;
 const channelForField={color:'baseColor',roughness:'roughness',metallic:'metalness',height:'height'};
-const materialFields=new Set(['color','roughness','metallic','height','opacity','visible','name','projection','variation','blendMode']);
+const materialFields=new Set(['color','roughness','metallic','height','opacity','visible','name','projection','variation','blendMode','paint']);
 let imageTarget=null;
 const imageFile=document.createElement('input');
 imageFile.type='file';imageFile.accept='image/png,image/jpeg,image/webp';imageFile.hidden=true;
@@ -617,10 +617,10 @@ function renderProperties(){
    setTool('restore');
  });restore.id='tool-restore-inline';
  const undo=button('↶ Undo brush',()=>{
-   if(gpu.undoPaint()){mark(index(),null,null,false);renderLayers();}
+   if(gpu.undoPaint()){mark(index(),'paint',null,false);renderLayers();}
  });undo.id='btn-undo-paint';
  const redo=button('↷ Redo',()=>{
-   if(gpu.redoPaint()){mark(index(),null,null,false);renderLayers();}
+   if(gpu.redoPaint()){mark(index(),'paint',null,false);renderLayers();}
  });redo.id='btn-redo-paint';
  shortcuts.append(restore,undo,redo);root.append(shortcuts);
  const brushHelp=document.createElement('p');brushHelp.className='property-help';
@@ -727,7 +727,7 @@ function queueStrokeDabs(){
    });
    // GPU uses the cached generator; painting invalidates only the affected
    // layer's output, not its baked maps nor generator settings.
-   mark(layers.indexOf(layer),null,strokeMaskId,false);
+   mark(layers.indexOf(layer),strokeMaskId?'maskPaint':'paint',strokeMaskId,false);
    if(paintQueue.length)queueStrokeDabs();
  });
 }
@@ -902,7 +902,7 @@ window.addEventListener('keydown',e=>{
   if(e.ctrlKey&&e.key.toLowerCase()==='z'){
    e.preventDefault();
    const changed=e.shiftKey?gpu.redoPaint():gpu.undoPaint();
-   if(changed){mark(Math.max(0,layers.findIndex(l=>l.id===selected)),null,null,false);renderLayers();}
+   if(changed){mark(Math.max(0,layers.findIndex(l=>l.id===selected)),'paint',null,false);renderLayers();}
    return;
  }
  if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();$('btn-project').click();}
