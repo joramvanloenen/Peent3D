@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {prepareScene,buildBVH} from '../src/geometry.js';
+import {prepareScene,prepareBakeGeometry,buildBVH} from '../src/geometry.js';
 import {buildEdgeNeighborhood,nearestFeatureDistance} from '../src/edge.js';
 test('nonindexed geometry, UVs and BVH cover all triangles',()=>{
   const result=prepareScene(new THREE.Mesh(new THREE.BoxGeometry(2,2,2),new THREE.MeshStandardMaterial()),'Cube');
@@ -82,4 +82,26 @@ test('coplanar UV cuts do not become wear edges',()=>{
   const atlas=buildEdgeNeighborhood(plane.geometry);
   assert.equal(atlas.segments.length,0);
   atlas.dispose();
+});
+
+test('fast-import geometry skips analysis until explicit map baking',()=>{
+  const result=prepareScene(new THREE.Mesh(new THREE.BoxGeometry(2,2,2),new THREE.MeshStandardMaterial()),'Deferred cube',{deferAnalysis:true});
+  assert.equal(result.triangleCount,12);
+  assert.equal(result.analysisReady,false);
+  assert.equal(result.geometry.getAttribute('aCurvature'),undefined);
+  assert.equal(result.geometry.getAttribute('aEdgeAngles'),undefined);
+  assert.equal(result.edgeStats,null);
+  assert.equal(result.uvOverlap,null);
+  assert.equal(result.geometry.getAttribute('position').count,36);
+  prepareBakeGeometry(result);
+  assert.equal(result.analysisReady,true);
+  assert.ok(result.geometry.getAttribute('aCurvature'));
+  assert.ok(result.geometry.getAttribute('aSignedMeanCurvature'));
+  assert.ok(result.geometry.getAttribute('aEdgeAngles'));
+  assert.ok(result.geometry.getAttribute('aBarycentric'));
+  assert.ok(result.edgeStats.convex>=12);
+  const oldAttribute=result.geometry.getAttribute('aSignedMeanCurvature');
+  prepareBakeGeometry(result);
+  assert.equal(result.geometry.getAttribute('aSignedMeanCurvature'),oldAttribute,
+    'Expensive analysis must be cached after the first bake');
 });
