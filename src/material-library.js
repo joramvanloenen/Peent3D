@@ -1,3 +1,4 @@
+import {normalizeTextureMaps} from './texture-sets.js';
 import {validMaskType} from './mask-types.js';
 // Portable, versioned material recipes. These store editable layer/mask settings,
 // not mesh-specific UV paint strokes or baked texture maps. Image fills travel
@@ -9,7 +10,7 @@ const MASK_NUMBER=['mask','scale','seed','contrast','breakup','breakupScale','br
  'breakupPosition','breakupWidth','edgeDistance','angleThreshold','softness','density',
  'length','width','direction','gravity','cavity','aoProtect','topBias',
  'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity','opacity','noiseType','noiseDetail','noiseWarp','noiseMin','noiseMax','levelMin','levelMax'];
-const LAYER_NUMBER=['roughness','metallic','height','opacity','scale','variation','seed'];
+const LAYER_NUMBER=['roughness','metallic','height','opacity','scale','variation','seed','normalStrength'];
 const VALID_COMBINE=new Set(['multiply','add','subtract','replace','max','min','screen','overlay','difference','darken','lighten']);
 const VALID_PROJECTION=new Set(['triplanar','uv']);
 const asText=(value,max=80)=>String(value??'').trim().slice(0,max);
@@ -26,11 +27,12 @@ const numeric=(obj,fields,result)=>{
 export function serializeMaterialLayer(layer){
  if(!layer||typeof layer!=='object'||!/^#[0-9a-f]{6}$/i.test(String(layer.color??'')))return null;
  if(!allowedImage(layer.imageData))return null;
+ const textureMaps=normalizeTextureMaps(layer.textureMaps);if(!textureMaps)return null;
  const item={
    name:asText(layer.name,75)||'Material layer',
    color:layer.color,projection:VALID_PROJECTION.has(layer.projection)?layer.projection:'triplanar',
    visible:layer.visible!==false,blendMode:['normal','multiply','screen','overlay','add','subtract','darken','lighten'].includes(layer.blendMode)?layer.blendMode:'normal',
-   imageData:layer.imageData||null,
+   imageData:layer.imageData||null,textureMaps,texturesOnly:layer.texturesOnly===true,normalYFlip:layer.normalYFlip===true,
    ...(layer.paintMaskEnabled===false?{paintMaskEnabled:false}:{}),
    masks:[]
  };

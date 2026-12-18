@@ -366,3 +366,25 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .lighting-body .subtle{margin:0;font-size:10px}
 .view-controls{display:flex;align-items:center;gap:8px;min-width:0}
 .lighting-sliders input{accent-color:var(--accent,#f28a45)}
+
+/* Compact PBR texture-set assignment, with per-map source component. */
+.texture-set-add{height:28px;padding:0 6px;font-size:11px;white-space:nowrap}
+#texture-set-dialog{width:505px;max-width:calc(100vw - 32px);max-height:calc(100vh - 40px);padding:0;overflow:auto;background:#252b32;color:#e8edf3;border:1px solid #4b5563;border-radius:8px;box-shadow:0 14px 45px #0009}
+#texture-set-dialog::backdrop{background:#0007}
+.texture-set-body{padding:12px;display:grid;gap:12px;font-size:12px}
+.texture-set-top{display:flex;align-items:center;gap:10px}
+#texture-set-rows{display:grid;gap:5px}
+.texture-set-row{display:grid;grid-template-columns:125px minmax(0,1fr) 63px 25px;align-items:center;gap:6px;min-height:31px}
+.texture-set-row>label{font-size:11px;color:#c0cad6}
+.texture-set-row button,.texture-set-row select{height:30px;font-size:11px;padding:0 6px}
+.texture-set-pick{display:flex;align-items:center;overflow:hidden;text-align:left;gap:6px}
+.texture-set-pick img{width:24px;height:24px;object-fit:cover;border-radius:3px;flex-shrink:0}
+.texture-set-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.texture-set-options{display:grid;grid-template-columns:125px minmax(0,1fr);align-items:center;gap:6px}
+.texture-set-options input,.texture-set-options select{height:28px;min-width:0;width:100%}
+.texture-set-check{display:flex;align-items:center;gap:6px;grid-column:1/-1}
+.texture-set-check input{width:auto;height:auto}
+#texture-set-status{font-size:11px;min-height:15px;overflow-wrap:anywhere;max-height:70px;overflow:auto;color:#b9c3cf}
+#texture-set-dialog [hidden]{display:none!important}
+#texture-set-apply{justify-self:end;padding:7px 12px}
+.texture-map-summary{font-size:11px;color:#b9c3cf;line-height:1.55;padding:4px 0;overflow-wrap:anywhere}

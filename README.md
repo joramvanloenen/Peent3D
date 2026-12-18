@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.12.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.13.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -322,3 +322,13 @@ Open **Brushes** in the top toolbar or the compact brush settings button next to
 Use **Lighting** in the 3D Material viewport to select Studio softboxes, Overcast sky, Warm sunset, Classic lamps, or import your own **2:1 .hdr / .exr** equirectangular dome. Original custom files and current lighting settings are stored locally; remove domes via the picker.
 
 HDR/EXR decoding and linear-light downsampling run in a worker. Input is limited to 256 MiB and 40 million pixels (8K panoramas supported); runtime filtering uses up to a 2048px panorama and a GPU-prefiltered environment map. The model receives diffuse sky irradiance and roughness-dependent specular reflections, with adjustable skylight intensity, rotation, exposure, background visibility and blur. This is image-based PBR lighting, not ray-traced interreflection or a lightmap bake. Viewport lighting never modifies mesh maps, painted channels or exports.
+
+## v0.13.0 — PBR texture sets
+
+Click **Textures** beside Add in the Layers panel to create a texture layer, or **Assign/Edit texture set** under a selected layer's material properties. Assign any of base color/diffuse, tangent-space normal, roughness, metallic, height and material ambient occlusion. Multiple named PNG/JPEG/WebP files can be auto-assigned (16 MiB per file); manual assignment and R/G/B/A/grayscale selection are available, including roughness from inverted gloss and conventional ORM/MR packed textures.
+
+Choose Mesh UVs or Triplanar and adjust tiling. Base color is decoded from sRGB; all data maps remain linear. Normal strength and DirectX green-channel inversion are available. Triplanar normals are converted to the authored UV tangent frame before compositing with height relief, using a lazily rasterized tangent frame rather than treating the RGB image as a world normal. Enable **Only affect assigned channels** to leave other channels of underlying layers intact. Ordinary layer and generator masks, region fill, paint, opacity and reordering apply to texture layers. Texture sets are saved inside projects and material recipes. MaterialAO.png is exported separately from geometry AO.png.
+
+### Cached project snapshots (version 3)
+
+Saving a project now writes a compressed binary archive containing the exact source UVs and positions, expanded paint geometry (including any fallback UV layout), lossless raw half-float/byte mesh maps, edge threshold caches, feature/runoff/seam atlases, and authored paint masks. Imported image files are embedded once even when reused by packed channels. Compression and archive decoding run in the background worker; GPU map transfer reports progress. Opening a new-format baked project restores all stored data directly, **without running Auto UV, CPU bake analysis, BVH construction, UV rasterization or ray baking**. Material layer composition uses the restored maps, so generators and painting remain editable. A manually requested rebake still works; it builds a BVH if needed. Legacy v1/v2 projects do not contain bake results and require a one-time bake before saving in the new format. Unbaked projects stay unbaked on reopen. Files may be larger than older projects because the bake is actually stored. The archive has a 1 GiB compressed / 2 GiB uncompressed snapshot limit.

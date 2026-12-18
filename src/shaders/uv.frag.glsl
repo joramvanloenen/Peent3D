@@ -34,4 +34,14 @@ void main(){
    frag=vec4(float(i%256),float((i/256)%256),float(i/65536),1.);
  }
  else if(uMode==9)frag=vec4(normalize(vGeometricNormal)*.5+.5,1.);
+ else if(uMode==10){
+   // UV raster derivatives are evaluated inside each real triangle, not
+   // across neighbouring UV-island texels. Keep mirrored UV handedness.
+   vec3 tangent=dFdx(vPosition),bitangent=dFdy(vPosition);
+   tangent-=norm*dot(norm,tangent);
+   if(length(tangent)<1.e-10)tangent=cross(abs(norm.y)<.99?vec3(0,1,0):vec3(1,0,0),norm);
+   tangent=normalize(tangent);
+   float hand=dot(cross(norm,tangent),bitangent)<0.? .5:1.;
+   frag=vec4(tangent*hand,1.);
+ }
 }

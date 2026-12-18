@@ -8,6 +8,7 @@ import {buildEdgeNeighborhood} from './edge.js';
 import {buildRunoffAtlas} from './runoff.js';
 import {buildUVSeamAtlas} from './seams.js';
 import {buildFillTopology} from './fill-topology.js';
+import {isProjectArchive,decodeProjectArchive,encodeProjectArchive,validateProjectSnapshot} from './project-archive.js';
 
 export function packAttributes(geometry,names=Object.keys(geometry.attributes),copy=false){
   return Object.fromEntries(names.map(name=>{
@@ -89,9 +90,19 @@ export async function executeMeshJob(task,payload,onProgress=()=>{}){
     onProgress('Expanding bake-only geometry…');
     return packGeometry(expandForBake(unpackModel(payload.model)));
   }
+  if(task==='saveProject'){
+    onProgress('Compressing complete project snapshot…');
+    return encodeProjectArchive(payload.project);
+  }
   if(task==='project'){
     onProgress('Decoding project data…');
     const bytes=new Uint8Array(await payload.file.arrayBuffer());
+    if(isProjectArchive(bytes)){
+      onProgress('Restoring saved geometry and baked map buffers…');
+      const data=validateProjectSnapshot(decodeProjectArchive(bytes));
+      const {model,...project}=data;
+      return {model,project};
+    }
     let data;
     try{data=JSON.parse(strFromU8(gunzipSync(bytes)));}
     catch{data=JSON.parse(strFromU8(bytes));}

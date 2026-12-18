@@ -41,6 +41,9 @@ jobs:
       - name: Validate custom HDRI environment lighting and persistent dome library
         run: npm run test:lighting-ui
         timeout-minutes: 10
+      - name: Verify PBR texture sets, UV and triplanar normals, masks and project persistence
+        run: npm run test:textures-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12

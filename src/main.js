@@ -8,10 +8,11 @@ import {live} from 'lit/directives/live.js';
 import './style.css';
 import './workspace.css';
 import * as THREE from 'three';
-import {zipSync,gzipSync,strToU8} from 'fflate';
+import {zipSync} from 'fflate';
 import {PeentGPU} from './gpu.js';
 import {createDemoMesh} from './geometry.js';
-import {importMesh,importProject,unwrapMesh} from './worker-client.js';
+import {importMesh,importProject,unwrapMesh,encodeProject} from './worker-client.js';
+import {packGeometry} from './mesh-jobs.js';
 import {createOperationProgress} from './operation-progress.js';
 import {createMaskPresetBrowser,renderPresetThumbnail} from './mask-preset-browser.js';
 import {createMaterialBrowser} from './material-browser.js';
@@ -20,6 +21,8 @@ import {spacedDabs,strokePressure,screenBrushHit} from './brush-presets.js';
 import {BUILTIN_BRUSHES,normalizeBrush,expandBrushDabs} from './brush-authoring.js';
 import {createBrushWorkshop} from './brush-workshop.js';
 import {createLightingPanel} from './lighting-panel.js';
+import {createTextureSetPanel} from './texture-set-panel.js';
+import {TEXTURE_CHANNELS,layerTextureMaps,normalizeTextureMaps} from './texture-sets.js';
 
 const $=id=>document.getElementById(id);
 const maskDescription={
@@ -128,9 +131,10 @@ function newLayer(partial={}){
  const layer={
   id:'layer-'+nextId++,name:'New material',color:'#888888',
   ...PARAM_DEFAULTS,...(GENERATOR_DEFAULTS[mask]||{}),
-  projection:'triplanar',mask,imageData:null,visible:true,blendMode:'normal',paintMaskEnabled:true,
+  projection:'triplanar',mask,imageData:null,textureMaps:{},texturesOnly:false,normalStrength:1,normalYFlip:false,visible:true,blendMode:'normal',paintMaskEnabled:true,
   seed:Math.random()*100,...partial
  };
+ layer.textureMaps=normalizeTextureMaps(layer.textureMaps)||{};
  if(Array.isArray(partial.masks))normalizeLayerMasks(layer);
  else {
    const maskParams={...partial};delete maskParams.opacity;
@@ -163,23 +167,8 @@ const BRUSH_DEFAULTS={brushRadius:.17,brushHardness:.17,brushStrength:.48,
  brushGrain:0,brushSpacing:.23,brushJitter:0};
 let scheduled=false,busy=false,settleTimer=null,sliderDragging=0;
 const PREVIEW_SETTLE_MS=210;
-const channelForField={color:'baseColor',roughness:'roughness',metallic:'metalness',height:'height'};
-const materialFields=new Set(['color','roughness','metallic','height','opacity','visible','name','projection','variation','blendMode','paint']);
-let imageTarget=null;
-const imageFile=document.createElement('input');
-imageFile.type='file';imageFile.accept='image/png,image/jpeg,image/webp';imageFile.hidden=true;
-document.body.append(imageFile);
-imageFile.addEventListener('change',async()=>{
- const file=imageFile.files?.[0];imageFile.value='';
- const layer=layers.find(l=>l.id===imageTarget);
- if(!file||!layer)return;
- if(file.size>16*1024*1024){status('Image exceeds 16 MiB');return;}
- try{
-  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
-  layer.imageData=data;layer.color='#ffffff';await gpu.setLayerImage(layer);
-  mark(layers.indexOf(layer));renderLayers();renderProperties();status('Loaded image fill: '+file.name);
- }catch(error){status('Image import failed: '+error.message);}
-});
+const channelForField={color:'baseColor',roughness:'roughness',metallic:'metalness',height:'height',normalStrength:'normalDetail',normalYFlip:'normalDetail'};
+const materialFields=new Set(['color','roughness','metallic','height','opacity','visible','name','projection','variation','blendMode','paint','scale','normalStrength','normalYFlip','texturesOnly','textureMaps']);
 let gpu;
 try{
  gpu=new PeentGPU($('viewport'));
@@ -189,6 +178,27 @@ try{
 gpu.layers=layers;
 const lighting=createLightingPanel(gpu);
 $('btn-lighting').onclick=()=>{if(!busy){if(painting)stop();lighting.open();}};
+const textureSet=createTextureSetPanel({
+ onApply:async(target,values)=>{
+  if(busy)throw Error('Finish the current operation first.');
+  if(target&&!layers.includes(target))throw Error('The original layer no longer exists.');
+  const newBase=!!values.textureMaps.baseColor&&!layerTextureMaps(target||{}).baseColor;
+  const draft=target?{...target,...values,...(newBase?{color:'#ffffff',variation:0}:{})}
+   :newLayer({...values,color:'#ffffff',variation:0,mask:0,height:0});
+  // Decode every input before changing the layer stack. Failed or canceled
+  // imports preserve the existing images and masks.
+  await gpu.setLayerImage(draft);
+  let index;
+  if(target){Object.assign(target,draft);index=layers.indexOf(target);}
+  else{index=layers.findIndex(l=>l.id===selected)+1;layers.splice(index,0,draft);}
+  selected=draft.id;selectedMaskId=draft.masks?.[0]?.id;expandedLayers.add(selected);
+  propertyContext='material';paintTarget='layer';setTool('orbit',false);
+  mark(index,'textureMaps');renderLayers();renderProperties();refreshPreview();
+  status('Applied texture set · '+Object.keys(values.textureMaps).length+' maps');
+ }
+});
+$('btn-texture-set').onclick=()=>{if(!busy){if(painting)stop();textureSet.open();}};
+
 const screenProjectionAvailable=gpu.renderer.extensions.has('EXT_color_buffer_float');
 let brushProjection=screenProjectionAvailable?'screen':'surface';
 const brushWorkshop=createBrushWorkshop({getCurrent:workingBrush,onApply:recipe=>{if(!['paint','erase','restore'].includes(tool))setTool('paint',false);applyBrushRecipe(recipe);},onLibraryChange:()=>{brushRevision++;renderQuickToolbar();},onStatus:status,saveFile:writeFile});
@@ -204,7 +214,7 @@ const materialBrowser=createMaterialBrowser({
    else layers.push(...fresh);
    gpu.layers=layers;
    gpu.clearLayerImages();
-   for(const layer of layers)if(layer.imageData)await gpu.setLayerImage(layer);
+   for(const layer of layers)if(Object.keys(layerTextureMaps(layer)).length)await gpu.setLayerImage(layer);
    selected=fresh.at(-1)?.id||layers.at(-1)?.id;expandedLayers.add(selected);
    selectedMaskId=currentLayer()?.masks?.[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
    gpu.selectedLayerId=selected;
@@ -606,17 +616,19 @@ function renderProperties(){
    },'change');
  }
  if(propertyContext==='material'){
- textInput('Name','name');colorInput();
- slider('Roughness','roughness',0,1,.01);
- slider('Metallic','metallic',0,1,.01);
- slider('Relief height','height',-.45,.45,.005);
- const texDetails=document.createElement('wa-details');texDetails.className='advanced-settings';texDetails.summary='Texture & projection';texDetails.open=!!layer.imageData;root.append(texDetails);root=texDetails;
+ const assigned=layerTextureMaps(layer);const count=Object.keys(assigned).length;
+ textInput('Name','name');
+ if(!layer.texturesOnly||assigned.baseColor)colorInput();
+ if(!assigned.roughness&&!layer.texturesOnly)slider('Roughness','roughness',0,1,.01);
+ if(!assigned.metalness&&!layer.texturesOnly)slider('Metallic','metallic',0,1,.01);
+ if(assigned.height||!layer.texturesOnly)slider(assigned.height?'Height offset':'Relief height','height',-.45,.45,.005);
+ const texDetails=document.createElement('wa-details');texDetails.className='advanced-settings';texDetails.summary='Textures & projection'+(count?' · '+count:'');texDetails.open=count>0;root.append(texDetails);root=texDetails;
  const imageRow=document.createElement('div');imageRow.className='property-actions';
- imageRow.append(button(layer.imageData?'Replace image':'Load image',()=>{imageTarget=layer.id;imageFile.click();}),
-   ...(layer.imageData?[button('Clear image',()=>{layer.imageData=null;gpu.setLayerImage(layer).then(()=>mark(index()));renderProperties();})]:[]));
- root.append(imageRow);
- dropdown('Projection','projection',[['Triplanar','triplanar'],['UV','uv']]);slider('Pattern scale','scale',.1,20,.1);
- slider('Variation','variation',0,1,.01);
+ const edit=button(count?'Edit texture set':'Assign textures',()=>{if(!busy){if(painting)stop();textureSet.open(layer);}});edit.id='btn-edit-texture-set';imageRow.append(edit);root.append(imageRow);
+ if(count){const summary=document.createElement('div');summary.className='texture-map-summary';summary.textContent=TEXTURE_CHANNELS.filter(([key])=>assigned[key]).map(([,label])=>label).join(' · ');root.append(summary);}
+ dropdown('Projection','projection',[['Triplanar','triplanar'],['UV','uv']]);slider(count?'Tiling scale':'Pattern scale','scale',.1,20,.1);
+ if(assigned.normal)slider('Normal strength','normalStrength',0,2,.05);
+ if(!layer.texturesOnly||assigned.baseColor)slider('Variation','variation',0,1,.01);
  return;
  }
  if(propertyContext==='generator'){
@@ -858,7 +870,7 @@ $('btn-duplicate-layer').onclick=async()=>{
   const position=layers.indexOf(source);
   layers.splice(position+1,0,clone);gpu.layers=layers;
   gpu.duplicateLayerPaint(source,clone);
-  if(clone.imageData)await gpu.setLayerImage(clone);
+  if(Object.keys(layerTextureMaps(clone)).length)await gpu.setLayerImage(clone);
   selected=clone.id;selectedMaskId=clone.masks[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
   expandedLayers.add(clone.id);
   mark(position+1);renderLayers();renderProperties();
@@ -1219,34 +1231,30 @@ $('btn-export').onclick=async()=>{
   finally{busy=false;}
 };
 async function projectData(){
-  const model=gpu.model,g=model.geometry;
-  const array=name=>g.getAttribute(name)?Array.from(g.getAttribute(name).array):null;
-  // Version 2 preserves compact vertices, original indices and IDs; version 1
-  // remains readable and is still used for the demo/legacy expanded meshes.
-  const mesh={position:array('position'),normal:array('normal'),uv:array('uv')};
-  if(model.compact){
-    mesh.index=g.index?Array.from(g.index.array):null;
-    mesh.parts=model.parts;
-    if(model.polygonIds)mesh.polygonIds=Array.from(model.polygonIds);
-  }
+  const model=gpu.model;
+  const cache=await gpu.captureProjectCache((message,fraction)=>reportOperation(message,.05+.78*fraction));
   return {
-    format:'peent3d',version:model.compact?2:1,name:model.name,resolution:gpu.size,
-    samples:gpu.sampleCount,distance:gpu.rayDistance,layers,
-    mesh,baked:!!gpu.maps.position,
-    paintMasks:await gpu.capturePaintMasks()
+    format:'peent3d',version:3,name:model.name,resolution:gpu.size,
+    samples:gpu.sampleCount,distance:gpu.rayDistance,seamFixEnabled:gpu.seamFixEnabled,seamFixWidth:gpu.seamFixWidth,layers,
+    model:{...model,geometry:packGeometry(model.geometry,undefined,true),polygonIds:model.polygonIds?.slice()||null},
+    baked:!!cache,cache
   };
 }
 $('btn-project').onclick=async()=>{
   if(busy)return;
-  busy=true;status('Saving editable project…');
+  if(painting)stop();
+  beginOperation('Saving project','Preparing exact geometry and map snapshot…');
   try{
+    await paintOpportunity();
     const data=await projectData();
-    const binary=gzipSync(strToU8(JSON.stringify(data)),{level:5});
+    reportOperation('Compressing project in background…',.85);
+    const binary=await encodeProject(data,message=>reportOperation(message,.88));
+    reportOperation('Writing project archive…',.98);
     const name=(gpu.model?.name||'Untitled').replace(/\.[^.]+$/,'')+'.peent';
-    if(await writeFile(name,binary))status('Project saved');
+    if(await writeFile(name,binary))status(data.baked?'Project saved · mesh maps embedded':'Project saved · unbaked mesh');
     else status('Save canceled');
   }catch(error){console.error(error);status('Project save error: '+error.message);}
-  finally{busy=false;}
+  finally{endOperation();}
 };
 $('btn-load').onclick=()=>{if(!busy)$('project-file').click();};
 $('project-file').onchange=async e=>{
@@ -1265,14 +1273,22 @@ $('project-file').onchange=async e=>{
     selected=layers.at(-1)?.id;expandedLayers.add(selected);selectedMaskId=layers.at(-1)?.masks?.[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
     gpu.layers=layers;
     gpu.clearLayerImages();
-    for(const layer of layers)if(layer.imageData)await gpu.setLayerImage(layer);
+    for(const layer of layers)if(Object.keys(layerTextureMaps(layer)).length)await gpu.setLayerImage(layer);
     $('resolution').value=data.resolution;
     $('samples').value=data.samples;
     $('ray-distance').value=data.distance;
     gpu.setResolution(data.resolution);
     gpu.sampleCount=data.samples;
     gpu.rayDistance=data.distance;
-    if(data.version===1||data.baked!==false){
+    if(typeof data.seamFixEnabled==='boolean')gpu.seamFixEnabled=data.seamFixEnabled;
+    if(Number.isFinite(data.seamFixWidth))gpu.seamFixWidth=data.seamFixWidth;
+    if(data.version===3&&data.cache){
+      await gpu.restoreProjectCache(data.cache,(message,fraction)=>reportOperation(message,.15+.84*fraction));
+      $('map-bake-status').textContent='✓ Saved mesh maps restored at '+gpu.size+'px';
+      if($('channel-view').value==='uvLayout')$('channel-view').value='material';
+      await gpu.waitForGPU();
+    }else if(data.version<3&&(data.version===1||data.baked!==false)){
+      reportOperation('Legacy project has no stored maps · baking once…',.15);
       await gpu.bake((message,fraction)=>reportOperation(message,.15+.80*fraction));
       $('map-bake-status').textContent='✓ Mesh maps baked at '+gpu.size+'px · '+gpu.sampleCount+' ray samples';
       reportOperation('Restoring painted masks…',.95);
@@ -1303,7 +1319,7 @@ window.addEventListener('blur',()=>{if(painting)stop();temporaryNavigation(false
 canvas.addEventListener('pointerdown',e=>{if(e.altKey&&!busy&&!uvTab)temporaryNavigation(true);},true);
 canvas.addEventListener('pointerup',e=>{if(!e.altKey)temporaryNavigation(false);});
 window.addEventListener('keydown',e=>{
-  if(busy||brushWorkshop.isOpen||lighting.isOpen)return;
+  if(busy||brushWorkshop.isOpen||lighting.isOpen||textureSet.isOpen)return;
   if(e.key==='Alt'&&!e.ctrlKey){e.preventDefault();temporaryNavigation(true);return;}
   if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement||colorPicker.isOpen)return;
   if(e.ctrlKey&&e.key.toLowerCase()==='z'){
@@ -1339,6 +1355,8 @@ initializeWorkspace();
 if(new URLSearchParams(location.search).get('smoke')==='1'){
   $('resolution').value='256';
   $('samples').value='8';
+  let bakeCalls=0;const originalBake=gpu.bake.bind(gpu);gpu.bake=(...args)=>{bakeCalls++;return originalBake(...args);};
+  window.__peentProjectState=()=>({bakeCalls,bakedMaps:Object.keys(gpu.maps),uv:Array.from(gpu.bakeGeometry?.getAttribute('uv')?.array||[]),cacheReady:!!gpu.features&&!!gpu.runoff&&!!gpu.uvSeams});
   window.__peentLightingState=()=>({source:gpu.lightingSettings?.source,intensity:gpu.scene.environmentIntensity,rotation:gpu.scene.environmentRotation.y,background:!!gpu.scene.background,environment:!!gpu.scene.environment,classic:gpu.classicLights.some(l=>l.visible),exposure:gpu.renderer.toneMappingExposure});
   window.__peentViewportPixels=()=>{
     gpu._renderView();const gl=gpu.renderer.getContext(),w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
@@ -1363,6 +1381,14 @@ if(new URLSearchParams(location.search).get('smoke')==='1'){
     gpu.renderer.readRenderTargetPixels(rt,Math.min(rt.width-1,Math.max(0,Math.floor(rt.width*u))),Math.min(rt.height-1,Math.max(0,Math.floor(rt.height*v))),1,1,pixels);
     return Array.from(pixels);
   };
+  window.__peentReadMaterialPixel=(name,u,v)=>{
+    const rt=name==='normal'?gpu.padded.normal||gpu.normalResult:gpu.padded[name]||gpu.composites.at(-1)?.[name];
+    if(!rt)throw Error('Missing material channel '+name);
+    const byte=rt.texture.type===THREE.UnsignedByteType,pixels=byte?new Uint8Array(4):new Uint16Array(4);
+    gpu.renderer.readRenderTargetPixels(rt,Math.min(rt.width-1,Math.max(0,Math.floor(rt.width*u))),Math.min(rt.height-1,Math.max(0,Math.floor(rt.height*v))),1,1,pixels);
+    return Array.from(pixels,byte?n=>n/255:THREE.DataUtils.fromHalfFloat);
+  };
+  window.__peentTextureLayer=()=>({id:currentLayer()?.id,projection:currentLayer()?.projection,scale:currentLayer()?.scale,textureMaps:currentLayer()?.textureMaps,normalYFlip:currentLayer()?.normalYFlip,normalStrength:currentLayer()?.normalStrength});
   window.__peentReadBakedPixel=(name,u,v,threshold=null)=>{
     const rt=name==='edges'&&threshold!==null?gpu._edgeMap(threshold):gpu.maps[name];
     if(!rt)throw Error('Missing test map '+name);

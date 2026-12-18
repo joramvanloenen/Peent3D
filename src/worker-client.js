@@ -37,6 +37,7 @@ export async function unwrapMesh(model,options,{onProgress,signal}={}){
   const result=await runMeshJob('unwrap',{model:source,options},{onProgress,signal,WorkerClass:UVWorker});
   return unpackModel(result);
 }
+export function encodeProject(project,onProgress){return runMeshJob('saveProject',{project},{onProgress});}
 export async function importProject(file,onProgress){
   const data=await runMeshJob('project',{file},{onProgress});
   return {model:unpackModel(data.model),project:data.project};

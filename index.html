@@ -45,7 +45,7 @@
    <section class="stage" slot="start">
     <div class="view-header">
      <div class="view-tabs" role="group" aria-label="Viewport"><button id="tab-3d" class="selected"><peent-icon name="box"></peent-icon>3D</button><button id="tab-uv"><peent-icon name="grid"></peent-icon>2D / UV</button></div>
-     <div class="view-controls"><button id="btn-lighting" class="view-lighting" title="HDRI environment lighting" aria-label="HDRI environment lighting">☀ Lighting</button><label><peent-icon name="eye"></peent-icon><select id="channel-view"><option value="material">Material</option><option value="uvLayout">UV layout</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Geometric curvature</option><option value="edgeAngles">Edge angles · R convex / G concave</option><option value="cavity">Geometric cavity</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
+     <div class="view-controls"><button id="btn-lighting" class="view-lighting" title="HDRI environment lighting" aria-label="HDRI environment lighting">☀ Lighting</button><label><peent-icon name="eye"></peent-icon><select id="channel-view"><option value="material">Material</option><option value="uvLayout">UV layout</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">Baked AO</option><option value="materialAO">Material AO</option><option value="curvature">Geometric curvature</option><option value="edgeAngles">Edge angles · R convex / G concave</option><option value="cavity">Geometric cavity</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Material height</option><option value="elevation">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
     </div>
     <div id="quick-toolbar" class="quick-toolbar"><div id="quick-material" class="quick-group"></div><div id="quick-brush" class="quick-group" hidden></div></div>
     <div id="viewport" class="viewport"><div id="brush-cursor" aria-hidden="true" hidden></div><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div></div>
@@ -59,7 +59,7 @@
         <wa-button id="btn-duplicate-layer" appearance="plain" size="xs" title="Duplicate layer" aria-label="Duplicate layer"><peent-icon name="copy"></peent-icon></wa-button>
         <wa-button id="btn-remove-layer" appearance="plain" size="xs" title="Delete layer" aria-label="Delete layer"><peent-icon name="trash"></peent-icon></wa-button>
        </div></div>
-      <div class="layer-add-bar"><select id="new-layer-preset" aria-label="New layer preset" title="Pick a material preset"><option value="0">Base iron</option><option value="1">Painted coating</option><option value="2">Fine edge wear</option><option value="3">Cavity deposits</option><option value="4" selected>Iron oxidation</option><option value="5">Settled dust</option><option value="6">Surface streaks</option><option value="7">Gravity leaks</option><option value="8">Fine scratches</option></select><wa-button id="btn-add-layer" size="s" appearance="filled" aria-label="Add material layer"><peent-icon slot="start" name="plus"></peent-icon>Add</wa-button></div>
+      <div class="layer-add-bar"><select id="new-layer-preset" aria-label="New layer preset" title="Pick a material preset"><option value="0">Base iron</option><option value="1">Painted coating</option><option value="2">Fine edge wear</option><option value="3">Cavity deposits</option><option value="4" selected>Iron oxidation</option><option value="5">Settled dust</option><option value="6">Surface streaks</option><option value="7">Gravity leaks</option><option value="8">Fine scratches</option></select><wa-button id="btn-add-layer" size="s" appearance="filled" aria-label="Add material layer"><peent-icon slot="start" name="plus"></peent-icon>Add</wa-button><button id="btn-texture-set" class="texture-set-add" title="Import PBR textures" aria-label="Import texture set">Textures</button></div>
       <div class="layer-composite-bar" id="layer-composite-bar" aria-label="Selected layer blending"></div>
       <div id="layer-list" class="layer-list"></div>
       <div class="layer-bottom"><span id="layer-count"></span><wa-button id="btn-layer-up" appearance="plain" size="xs" title="Move up" aria-label="Move up"><peent-icon name="upArrow"></peent-icon></wa-button><wa-button id="btn-layer-down" appearance="plain" size="xs" title="Move down" aria-label="Move down"><peent-icon name="downArrow"></peent-icon></wa-button></div>
@@ -90,6 +90,25 @@
      <div class="mesh-bake-actions"><wa-button id="mesh-bake-cancel" appearance="plain" size="s">Close</wa-button><wa-button id="btn-bake" class="primary" variant="brand" size="s"><peent-icon slot="start" name="grid"></peent-icon>Rebake mesh maps</wa-button></div>
     </section>
    </div>
+   <dialog id="texture-set-dialog" aria-labelledby="texture-set-title">
+     <header class="lighting-head"><h2 id="texture-set-title">Import texture set</h2><button id="texture-set-close" aria-label="Close texture importer">✕</button></header>
+     <div class="texture-set-body">
+       <div class="texture-set-top"><button id="texture-set-bulk">+ Select texture files…</button><input id="texture-set-files" type="file" accept=".png,.jpg,.jpeg,.webp" multiple hidden><span class="subtle">Auto-assign by filename</span></div>
+       <div id="texture-set-rows"></div>
+       <div class="texture-set-options">
+         <label for="texture-set-name">Layer name</label><input id="texture-set-name" maxlength="75">
+         <label for="texture-set-projection">Projection</label><select id="texture-set-projection"><option value="uv">Mesh UVs</option><option value="triplanar">Triplanar (3D)</option></select>
+         <label for="texture-set-scale">Tiling scale</label><input id="texture-set-scale" type="number" min=".1" max="20" step=".1" value="1">
+       </div>
+       <div id="texture-set-normal-options" class="texture-set-options">
+         <label for="texture-set-normal-strength">Normal strength</label><input id="texture-set-normal-strength" type="number" min="0" max="2" step=".05" value="1">
+         <label class="texture-set-check"><input id="texture-set-normal-y" type="checkbox"> Flip normal Y (DirectX)</label>
+       </div>
+       <label class="texture-set-check"><input id="texture-set-only" type="checkbox"> Only affect assigned channels</label>
+       <div id="texture-set-status" role="status" aria-live="polite"></div>
+       <button id="texture-set-apply" class="primary">Create texture layer</button>
+     </div>
+   </dialog>
    <dialog id="lighting-dialog" aria-labelledby="lighting-title">
      <header class="lighting-head"><h2 id="lighting-title">Environment lighting</h2><button id="lighting-close" aria-label="Close lighting settings">✕</button></header>
      <div class="lighting-body">
