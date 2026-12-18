@@ -37,6 +37,29 @@ const path = require('node:path');
     await dialog.locator('#mesh-bake-cancel').click();
     await dialog.waitFor({state:'hidden'});
 
+    // The actual Web Awesome panel and action components are installed; the
+    // inspector uses independently resizable panes, not a document scroll.
+    assert.equal(await page.locator('#workspace-split').evaluate(el=>el.localName),'wa-split-panel');
+    assert.equal(await page.locator('#btn-export').evaluate(el=>el.localName),'wa-button');
+    const beforeWidth=await page.locator('.inspector').boundingBox();
+    const divider=page.locator('#workspace-split').locator('[part=divider]').first();
+    const dividerBox=await divider.boundingBox();
+    await page.mouse.move(dividerBox.x+dividerBox.width/2,dividerBox.y+dividerBox.height/2);
+    await page.mouse.down();await page.mouse.move(dividerBox.x-40,dividerBox.y+dividerBox.height/2,{steps:5});await page.mouse.up();
+    const afterWidth=await page.locator('.inspector').boundingBox();
+    assert.ok(afterWidth.width>beforeWidth.width+20,'Inspector divider must resize the dock');
+    await page.locator('#workspace-split').evaluate(el=>el.positionInPixels=350);
+    const topLayer=page.locator('#layer-list .layer').first();
+    const stableRow=await topLayer.elementHandle();
+    const topId=await topLayer.getAttribute('data-layer-id');
+    await topLayer.locator('.eye').click();await topLayer.locator('.eye').click();
+    assert.equal(await stableRow.evaluate(el=>el.isConnected),true,'Keyed layer rendering must retain existing DOM nodes');
+    const nextLayer=page.locator('#layer-list .layer').nth(1);
+    const nextBox=await nextLayer.boundingBox();
+    await topLayer.locator('.layer-grip').dragTo(nextLayer,{targetPosition:{x:nextBox.width/2,y:nextBox.height-3}});
+    assert.notEqual(await page.locator('#layer-list .layer').first().getAttribute('data-layer-id'),topId,'Drag handle should reorder the layers');
+    await page.locator('#btn-layer-up').click();
+    assert.equal(await page.locator('#layer-list .layer').first().getAttribute('data-layer-id'),topId,'Move up should restore the original ordering');
     // The workspace initially shows material properties only.
     assert.equal(await page.locator('#context-material').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#mask-add-type').count(),0);
@@ -78,6 +101,7 @@ const path = require('node:path');
     assert.equal(await edgeInput.inputValue(),'0.07');
     // Smart mask UV seam fixing is enabled by default, remains configurable,
     // and must not trigger shader/feedback-loop errors while recompositing.
+    await page.locator('#generator-advanced').evaluate(el=>el.open=true);
     const seamToggle=page.locator('#seam-fix-enabled');
     await seamToggle.waitFor({state:'visible'});
     assert.equal(await seamToggle.isChecked(),true);
@@ -94,22 +118,23 @@ const path = require('node:path');
     await page.waitForTimeout(400);
     // Every generator exposes an Angle Threshold. Check per-effect isolation and
     // multiple masks/blend modes on one material, not just an extra material layer.
-    const initialCount=await page.locator('.mask-stack-item').count();
+    const activeMaskRows=page.locator('.layer-block.focused-layer .smart-mask-row');
+    const initialCount=await activeMaskRows.count();
     assert.equal(initialCount,1);
     await page.locator('#mask-add-type').selectOption('11');
     await page.locator('#btn-add-smart-mask').click();
-    assert.equal(await page.locator('.mask-stack-item').count(),2);
+    assert.equal(await activeMaskRows.count(),2);
     await page.locator('.row:has(label:text-is("Combine")) select').selectOption('add');
     const angleField=page.locator('.number-control:has(label:text-is("Angle threshold")) input[type=number]');
     await angleField.fill('80');
     await angleField.press('Tab');
     assert.equal(await angleField.inputValue(),'80');
-    await page.locator('.mask-stack-item').first().locator('.mask-name').click();
+    await activeMaskRows.first().locator('.mask-row-name').click();
     assert.equal(await page.locator('.row:has(label:text-is("Generator")) select').inputValue(),'1');
-    await page.locator('.mask-stack-item').last().locator('.mask-name').click();
+    await activeMaskRows.last().locator('.mask-row-name').click();
     assert.equal(await page.locator('.row:has(label:text-is("Generator")) select').inputValue(),'11');
     // Return to convex wear for the remainder of the original screenshot checks.
-    await page.locator('.mask-stack-item').first().locator('.mask-name').click();
+    await activeMaskRows.first().locator('.mask-row-name').click();
     const controls={
       'Breakup intensity':'0.73',
       'Breakup hardness':'0.92',
@@ -182,7 +207,7 @@ const path = require('node:path');
     // replacement for existing curvature/edge generators.
     await page.locator('#mask-add-type').selectOption('13');
     await page.locator('#btn-add-smart-mask').click();
-    assert.equal(await page.locator('.mask-stack-item').count(),3);
+    assert.equal(await activeMaskRows.count(),3);
     assert.equal(await page.locator('.row:has(label:text-is("Generator")) select').inputValue(),'13');
     await page.locator('.row:has(label:text-is("Curvature region")) select').selectOption('1');
     for(const [name,value] of [
@@ -212,9 +237,9 @@ const path = require('node:path');
     assert.equal(await gallery.count(),1,'Preset search should filter names/tags');
     await gallery.first().click();
     assert.match(await page.locator('#mask-preset-detail').innerText(),/Chipped|oxidation|Aged/i);
-    const beforePreset=await page.locator('.mask-stack-item').count();
+    const beforePreset=await activeMaskRows.count();
     await page.locator('#mask-preset-add').click();
-    assert.equal(await page.locator('.mask-stack-item').count(),beforePreset+3);
+    assert.equal(await activeMaskRows.count(),beforePreset+3);
     await page.waitForTimeout(650);
     // Save a custom stack with the live editable mask parameters.
     await page.locator('#btn-browse-masks').click();
@@ -226,9 +251,9 @@ const path = require('node:path');
     await page.locator('#mask-preset-grid .preset-card').filter({hasText:'Smoke saved recipe'}).click();
     assert.match(await page.locator('#mask-preset-detail').innerText(),/Smoke saved recipe/);
     await page.screenshot({path:path.join(__dirname,'smoke-preset-browser.png'),timeout:20000});
-    const savedCount=await page.locator('.mask-stack-item').count();
+    const savedCount=await activeMaskRows.count();
     await page.locator('#mask-preset-replace').click();
-    assert.equal(await page.locator('.mask-stack-item').count(),savedCount,
+    assert.equal(await activeMaskRows.count(),savedCount,
       'Replacing a stack with its own saved preset must preserve mask count');
     await page.locator('#btn-browse-masks').click();
     await page.locator('.preset-category').filter({hasText:'My presets'}).click();
@@ -296,7 +321,7 @@ const path = require('node:path');
     await page.locator('#quick-value').press('Enter');
     assert.equal(await page.locator('#quick-value').inputValue(),'0.5');
     await page.locator('#quick-value').fill('1');await page.locator('#quick-value').press('Enter');
-    const layerBlend=allLayers.first().locator('.layer-blend');
+    const layerBlend=page.locator('#layer-composite-bar .layer-blend');
     await layerBlend.selectOption('multiply');
     assert.equal(await layerBlend.inputValue(),'multiply');
     await layerBlend.selectOption('normal');
@@ -324,7 +349,7 @@ const path = require('node:path');
     await page.locator('#channel-view').selectOption('material');
     const accent=await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
     assert.equal(accent,'#f28c40');
-    const scroll=await page.locator('.inspector').evaluate(el=>{
+    const scroll=await page.locator('#layer-properties').evaluate(el=>{
       el.scrollTop=el.scrollHeight;
       return {top:el.scrollTop,scrollable:el.scrollHeight>el.clientHeight};
     });

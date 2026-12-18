@@ -1,4 +1,10 @@
+import {createScrub,icon,initializeWorkspace} from './ui-components.js';
+import {html,render,nothing} from 'lit';
+import {repeat} from 'lit/directives/repeat.js';
+import {ref} from 'lit/directives/ref.js';
+import {live} from 'lit/directives/live.js';
 import './style.css';
+import './workspace.css';
 import * as THREE from 'three';
 import {zipSync,gzipSync,strToU8} from 'fflate';
 import {PeentGPU} from './gpu.js';
@@ -266,116 +272,93 @@ function button(text,click,className=''){
  b.addEventListener('click',click);return b;
 }
 const expandedLayers=new Set([selected]);
-function renderLayers(){
- const root=$('layer-list');root.replaceChildren();
- for(let i=layers.length-1;i>=0;i--){
-   const layer=layers[i];
-   const row=document.createElement('div');
-   row.className='layer'+(layer.id===selected&&propertyContext==='material'?' selected':'')+(layer.id===selected?' focused-layer':'');
-   row.dataset.layerId=layer.id;
-   const expand=button(expandedLayers.has(layer.id)?'▾':'▸',e=>{
-     e.stopPropagation();
-     if(expandedLayers.has(layer.id))expandedLayers.delete(layer.id);
-     else expandedLayers.add(layer.id);
-     renderLayers();
-   });expand.className='layer-expand';expand.title='Expand masks';
-   const eye=button(layer.visible?'◉':'○',e=>{e.stopPropagation();layer.visible=!layer.visible;mark(i,'visible');renderLayers();});
-   eye.className='eye';eye.title=layer.visible?'Hide layer':'Show layer';
-   const swatch=document.createElement('span');swatch.className='swatch';swatch.style.background=layer.color;swatch.title='Material color';
-   const label=document.createElement('span');label.className='label';label.textContent=layer.name;
-   const blend=document.createElement('select');blend.className='layer-blend';blend.title='Layer blending mode';
-   for(const [text,value] of LAYER_BLENDS){
-     const opt=document.createElement('option');opt.value=value;opt.textContent=text;
-     blend.append(opt);
-   }
-   blend.value=layer.blendMode||'normal';
-   blend.addEventListener('click',e=>e.stopPropagation());
-   blend.addEventListener('change',e=>{e.stopPropagation();layer.blendMode=blend.value;mark(i,'blendMode');});
-   const opacity=document.createElement('input');opacity.className='layer-opacity';
-   opacity.type='number';opacity.min='0';opacity.max='100';opacity.step='1';
-   opacity.value=String(Math.round((layer.opacity??1)*100));opacity.title='Layer opacity in percent';
-   opacity.addEventListener('click',e=>e.stopPropagation());
-   opacity.addEventListener('change',e=>{
-     e.stopPropagation();layer.opacity=Math.max(0,Math.min(1,Number(opacity.value)/100));
-     opacity.value=String(Math.round(layer.opacity*100));mark(i,'opacity');
-   });
-   const info=document.createElement('div');info.className='layer-meta';
-   info.append(label,blend,opacity);
-   row.append(expand,eye,swatch,info);
-   row.addEventListener('click',()=>{
-     selected=layer.id;selectedMaskId=layer.masks[0]?.id;
-     paintTarget='layer';propertyContext='material';setTool('orbit',false);gpu.selectedLayerId=selected;
-     expandedLayers.add(layer.id);renderLayers();renderProperties();refreshPreview();
-   });
-   root.append(row);
-   if(!expandedLayers.has(layer.id))continue;
-   const painted=document.createElement('div');
-   painted.className='layer-mask-row'+(selected===layer.id&&paintTarget==='layer'&&propertyContext==='paint'?' selected':'');
-   const paintIcon=document.createElement('span');paintIcon.className='mask-glyph';paintIcon.textContent='◩';
-   const paintedText=document.createElement('span');paintedText.textContent='Paint mask';painted.title='Paint layer mask · Alt-click to isolate';
-   painted.append(paintIcon,paintedText);
-   painted.addEventListener('click',e=>{const same=selected===layer.id;selected=layer.id;if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='paintMask'?'material':'paintMask';paintTarget='layer';propertyContext='paint';setTool('paint',false);renderLayers();renderProperties();refreshPreview();});
-   root.append(painted);
-   for(const mask of layer.masks){
-     const maskRow=document.createElement('div');
-     maskRow.className='layer-mask-row smart-mask-row'+(selected===layer.id&&selectedMaskId===mask.id&&paintTarget==='effect'?' selected':'');
-     maskRow.dataset.maskId=mask.id;
-     const toggle=button(mask.enabled===false?'○':'◉',e=>{
-       e.stopPropagation();mask.enabled=mask.enabled===false;
-       mark(i,null,mask.id,false);renderLayers();
-     });
-     toggle.className='eye';toggle.title='Toggle generator';
-     const icon=document.createElement('canvas');icon.className='mask-preview-thumb';
-     icon.width=72;icon.height=48;
-     renderPresetThumbnail(icon,{id:mask.id,name:mask.mask,masks:[mask]});
-     const name=document.createElement('span');name.className='mask-row-name';
-     name.textContent=masks.find(m=>m[1]===mask.mask)?.[0]||'Smart mask';
-     const mode=document.createElement('small');mode.textContent=(mask.combine||'multiply')+' · '+Math.round((mask.opacity??1)*100)+'%';
-     maskRow.append(toggle,icon,name,mode);
-     maskRow.title='Edit generator · Alt-click to isolate mask';
-     maskRow.addEventListener('click',e=>{
-       const same=selected===layer.id&&selectedMaskId===mask.id;selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';propertyContext='generator';setTool('orbit',false);
-       if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='selectedEffect'?'material':'selectedEffect';
-       gpu.selectedLayerId=selected;renderLayers();renderProperties();refreshPreview();
-     });
-     root.append(maskRow);
-   }
- }
+const layerThumbState=new WeakMap();
+let draggedLayer=null;
+function selectLayerRow(layer){
+ selected=layer.id;selectedMaskId=layer.masks[0]?.id;
+ paintTarget='layer';propertyContext='material';setTool('orbit',false);gpu.selectedLayerId=selected;
+ expandedLayers.add(layer.id);renderLayers();renderProperties();refreshPreview();
 }
-function numericControl({name,value,min,max,step,defaultValue,onChange}){
- const wrap=document.createElement('div');wrap.className='number-control';
- const label=document.createElement('label');label.textContent=name;label.title=name;
- const slider=document.createElement('input');slider.type='range';slider.min=min;slider.max=max;slider.step=step;
- slider.title=name;
- const number=document.createElement('input');number.type='number';number.min=min;number.max=max;number.step=step;
- number.title='Type an exact value';number.setAttribute('aria-label',name+' numeric value');
- const reset=button('↺',()=>set(defaultValue),'reset');reset.title='Reset '+name+' to default';reset.setAttribute('aria-label','Reset '+name);
- const decimals=String(step).includes('.')?String(step).split('.')[1].length:0;
- const clamp=v=>Math.max(min,Math.min(max,Math.round(v/step)*step));
- function set(v){
-   const parsed=Number(v);
-   if(!Number.isFinite(parsed)){number.value=String(value);return;}
-   value=clamp(parsed);
-   const display=Number(value.toFixed(Math.min(decimals,6)));
-   slider.value=String(display);number.value=String(display);
-   onChange(display);
- }
- slider.value=String(value);number.value=String(value);
- slider.addEventListener('pointerdown',()=>{
-   sliderDragging++;
-   clearTimeout(settleTimer);
- });
- const finishDrag=()=>{
-   if(sliderDragging>0)sliderDragging--;
-   scheduleFinalize(90);
- };
- slider.addEventListener('pointerup',finishDrag);
- slider.addEventListener('pointercancel',finishDrag);
- slider.addEventListener('input',()=>set(slider.value));
- number.addEventListener('change',()=>set(number.value));
- number.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();number.blur();}});
- wrap.append(label,slider,number,reset);
- return wrap;
+function selectPaintRow(layer,e){
+ const same=selected===layer.id;selected=layer.id;
+ if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='paintMask'?'material':'paintMask';
+ paintTarget='layer';propertyContext='paint';setTool('paint',false);renderLayers();renderProperties();refreshPreview();
+}
+function selectGeneratorRow(layer,mask,e){
+ const same=selected===layer.id&&selectedMaskId===mask.id;
+ selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';propertyContext='generator';setTool('orbit',false);
+ if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='selectedEffect'?'material':'selectedEffect';
+ gpu.selectedLayerId=selected;renderLayers();renderProperties();refreshPreview();
+}
+function thumbnail(canvas,mask){
+ if(!canvas)return;
+ const signature=JSON.stringify(mask);
+ if(layerThumbState.get(canvas)===signature)return;
+ renderPresetThumbnail(canvas,{id:mask.id,name:mask.mask,masks:[mask]});layerThumbState.set(canvas,signature);
+}
+function reorderOnDrop(e,target){
+ if(!draggedLayer)return;
+ e.preventDefault();e.stopPropagation();
+ const from=layers.findIndex(l=>l.id===draggedLayer);
+ const to=layers.indexOf(target);
+ const above=e.clientY<e.currentTarget.getBoundingClientRect().top+e.currentTarget.clientHeight/2;
+ draggedLayer=null;
+ document.querySelectorAll('.drop-before,.drop-after').forEach(el=>el.classList.remove('drop-before','drop-after'));
+ if(from<0||to<0||from===to)return;
+ const moved=layers.splice(from,1)[0],base=layers.indexOf(target);
+ const dest=base+(above?1:0);layers.splice(dest,0,moved);
+ mark(Math.min(from,dest));renderLayers();
+}
+function renderLayers(){
+ const root=$('layer-list'),active=currentLayer();
+ render(html`${repeat([...layers].reverse(),layer=>layer.id,layer=>{
+   const i=layers.indexOf(layer),focus=layer.id===selected,expanded=expandedLayers.has(layer.id);
+   return html`<div class="layer-block ${focus?'focused-layer':''}" data-layer-group=${layer.id}>
+    <div class="layer ${focus?'focused-layer':''} ${focus&&propertyContext==='material'?'selected':''} ${layer.visible?'':'layer-hidden'}"
+     data-layer-id=${layer.id} @click=${()=>selectLayerRow(layer)}
+     @dragover=${e=>{if(!draggedLayer||draggedLayer===layer.id)return;e.preventDefault();e.dataTransfer.dropEffect='move';const before=e.clientY<e.currentTarget.getBoundingClientRect().top+e.currentTarget.clientHeight/2;e.currentTarget.classList.toggle('drop-before',before);e.currentTarget.classList.toggle('drop-after',!before);}}
+     @dragleave=${e=>{e.currentTarget.classList.remove('drop-before','drop-after');}}
+     @drop=${e=>reorderOnDrop(e,layer)}>
+      <button class="layer-expand" title=${expanded?'Collapse masks':'Expand masks'} aria-label=${expanded?'Collapse masks':'Expand masks'} aria-expanded=${String(expanded)}
+       @click=${e=>{e.stopPropagation();if(expanded)expandedLayers.delete(layer.id);else expandedLayers.add(layer.id);renderLayers();}}><peent-icon name=${expanded?'down':'right'}></peent-icon></button>
+      <button class="eye" title=${layer.visible?'Hide layer':'Show layer'} aria-label=${layer.visible?'Hide layer':'Show layer'}
+       @click=${e=>{e.stopPropagation();layer.visible=!layer.visible;mark(i,'visible');renderLayers();}}><peent-icon name=${layer.visible?'eye':'eyeOff'}></peent-icon></button>
+      <button class="layer-select" title=${layer.name} aria-label=${'Select '+layer.name}><span class="swatch" style=${'background:'+layer.color}></span><span class="label">${layer.name}</span></button>
+      <span class="layer-row-opacity" title="Layer opacity">${Math.round((layer.opacity??1)*100)}%</span>
+      <span class="layer-grip" draggable="true" title="Drag to reorder" aria-hidden="true"
+       @dragstart=${e=>{draggedLayer=layer.id;e.dataTransfer.setData('text/plain',layer.id);e.dataTransfer.effectAllowed='move';}}
+       @dragend=${()=>{draggedLayer=null;document.querySelectorAll('.drop-before,.drop-after').forEach(el=>el.classList.remove('drop-before','drop-after'));}}><peent-icon name="grip"></peent-icon></span>
+    </div>
+    ${expanded?html`<div class="mask-children">
+      <button class="layer-mask-row paint-mask-row ${focus&&paintTarget==='layer'&&propertyContext==='paint'?'selected':''}"
+       title="Paint mask · Alt-click to isolate" @click=${e=>selectPaintRow(layer,e)}>
+       <span class="mask-glyph"><peent-icon name="mask"></peent-icon></span><span>Paint mask</span>
+      </button>
+      ${repeat(layer.masks,mask=>mask.id,mask=>html`<div
+        class="layer-mask-row smart-mask-row ${focus&&selectedMaskId===mask.id&&paintTarget==='effect'?'selected':''} ${mask.enabled===false?'layer-hidden':''}"
+        data-mask-id=${mask.id} @click=${e=>selectGeneratorRow(layer,mask,e)}>
+        <button class="eye" aria-label="Toggle generator visibility" title="Toggle generator"
+          @click=${e=>{e.stopPropagation();mask.enabled=mask.enabled===false;mark(i,null,mask.id,false);renderLayers();}}><peent-icon name=${mask.enabled===false?'eyeOff':'eye'}></peent-icon></button>
+        <canvas class="mask-preview-thumb" width="72" height="48" ${ref(el=>thumbnail(el,mask))}></canvas>
+        <button class="mask-row-name" title="Edit generator · Alt-click to isolate mask">${masks.find(m=>m[1]===mask.mask)?.[0]||'Smart mask'}</button>
+        <small>${(mask.combine||'multiply')+' · '+Math.round((mask.opacity??1)*100)+'%'}</small>
+      </div>`)}
+    </div>`:nothing}
+   </div>`;
+ })}`,root);
+ render(active?html`<label class="stack-blend"><span>Blend</span><select class="layer-blend" aria-label="Selected layer blend mode" .value=${live(active.blendMode||'normal')}
+ @change=${e=>{active.blendMode=e.target.value;mark(layers.indexOf(active),'blendMode');if(propertyContext==='material')renderProperties();}}>
+ ${LAYER_BLENDS.map(([name,value])=>html`<option value=${value} ?selected=${value===(active.blendMode||'normal')}>${name}</option>`)}</select></label>
+ <label class="stack-opacity"><span>Opacity</span><input class="layer-opacity" type="number" min="0" max="100" step="1" aria-label="Selected layer opacity (%)"
+ .value=${live(String(Math.round((active.opacity??1)*100)))} @change=${e=>{active.opacity=Math.max(0,Math.min(1,Number(e.target.value)/100));mark(layers.indexOf(active),'opacity');renderLayers();if(propertyContext==='material')renderProperties();}}><span>%</span></label>`:nothing,$('layer-composite-bar'));
+ $('layer-count').textContent=layers.length+' '+(layers.length===1?'layer':'layers');
+ $('btn-layer-up').disabled=!active||layers.indexOf(active)===layers.length-1;
+ $('btn-layer-down').disabled=!active||layers.indexOf(active)===0;
+ $('btn-remove-layer').disabled=layers.length<=1;
+}
+function numericControl(config){
+ return createScrub({...config,onStart:()=>{sliderDragging++;clearTimeout(settleTimer);},
+ onFinish:()=>{sliderDragging=Math.max(0,sliderDragging-1);scheduleFinalize(90);}});
 }
 const colorPicker=createColorPicker({
  onChange:color=>colorEditTarget==='material'?changeMaterialColor(color):changeForegroundColor(color),
@@ -422,37 +405,32 @@ function pickBrush(id){
  const p=findBrushPreset(id);brushPreset=p.id;brushShape=p.shape;brushRadius=p.radius;brushHardness=p.hardness;brushStrength=p.strength;
  brushSpacing=p.spacing;brushGrain=p.grain;brushJitter=p.jitter;renderProperties();
 }
+let quickToolbarKey='';
 function renderQuickToolbar(){
  const material=$('quick-material'),brush=$('quick-brush');
- material.replaceChildren();brush.replaceChildren();
  const layer=currentLayer(),activeTool=tool==='sample'?sampleReturnTool:tool,active=['paint','erase','restore'].includes(activeTool);
+ const key=JSON.stringify([layer?.id,activeTool,busy,!!gpu.maps.position,brushPreset,brushRadius,brushHardness,brushStrength,brushValue]);
+ if(key===quickToolbarKey)return;
+ quickToolbarKey=key;
+ material.replaceChildren();brush.replaceChildren();
  brush.hidden=!active;material.hidden=!layer;
  if(layer&&!material.hidden){
   material.append(colorButton('foreground'));
-  const create=button('＋ Paint color',newColorPaintLayer,'new-color-paint');
-  create.id='btn-color-paint';create.disabled=busy||!gpu.maps.position;create.title='Create a new editable material on top with an empty paint mask (N)';
+  const create=button('Paint layer',newColorPaintLayer,'new-color-paint');
+  create.prepend(icon('plus'));create.id='btn-color-paint';create.disabled=busy||!gpu.maps.position;create.title='Create a new editable material on top with an empty paint mask (N)';
   material.append(create);
  }
  if(!active)return;
  const select=document.createElement('select');select.id='brush-preset';select.title='Brush preset';select.setAttribute('aria-label','Brush preset');
  for(const p of BRUSH_PRESETS){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o);}
  select.value=brushPreset;select.onchange=()=>pickBrush(select.value);brush.append(select);
- const slider=(name,key,min,max,step,value,fn)=>{
-  const el=document.createElement('label');el.className='quick-slider';el.title=name;
-  const title=document.createElement('span');title.textContent=name;
-  const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.step=step;input.value=value;input.setAttribute('aria-label',name);
-  const number=document.createElement('input');number.type='number';number.min=min;number.max=max;number.step=step;number.value=value;number.setAttribute('aria-label',name+' quick value');number.id=key;
-  function update(v){if(!Number.isFinite(v))return;v=Math.max(min,Math.min(max,Math.round(v/step)*step));v=Number(v.toFixed(3));input.value=number.value=v;fn(v);}
-  input.oninput=()=>update(Number(input.value));number.onchange=()=>update(Number(number.value));
-  number.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();number.blur();}};
-  el.append(title,input,number);brush.append(el);
- };
+ const slider=(name,id,min,max,step,value,fn)=>brush.append(createScrub({name,id,min,max,step,value,onChange:fn,compact:true,defaultValue:value}));
  slider('Size','quick-size',.005,.6,.005,brushRadius,v=>brushRadius=v);
  slider('Hardness','quick-hardness',.01,.99,.01,brushHardness,v=>brushHardness=v);
  slider('Flow','quick-flow',.02,1,.01,brushStrength,v=>brushStrength=v);
  if(activeTool==='paint')slider('Mask','quick-value',0,1,.01,brushValue,v=>brushValue=v);
- const undo=button('↶',()=>undoRedo(false));undo.id='btn-undo-paint';undo.title='Undo stroke (Ctrl+Z)';
- const redo=button('↷',()=>undoRedo(true));redo.id='btn-redo-paint';redo.title='Redo stroke (Ctrl+Shift+Z)';
+ const undo=button('',()=>undoRedo(false));undo.append(icon('undo'));undo.id='btn-undo-paint';undo.title='Undo stroke (Ctrl+Z)';undo.setAttribute('aria-label','Undo stroke');
+ const redo=button('',()=>undoRedo(true));redo.append(icon('redo'));redo.id='btn-redo-paint';redo.title='Redo stroke (Ctrl+Shift+Z)';redo.setAttribute('aria-label','Redo stroke');
  brush.append(undo,redo);
 }
 function undoRedo(redo){
@@ -473,7 +451,7 @@ function setContext(context){
 }
 function renderProperties(){
  colorPicker.close();
- const root=$('layer-properties');root.replaceChildren();
+ let root=$('layer-properties');root.replaceChildren();
  renderQuickToolbar();
  const layer=currentLayer();
  if(!layer){root.textContent='Select a layer';return;}
@@ -535,9 +513,7 @@ function renderProperties(){
  slider('Roughness','roughness',0,1,.01);
  slider('Metallic','metallic',0,1,.01);
  slider('Relief height','height',-.45,.45,.005);
- slider('Opacity','opacity',0,1,.01);
- dropdown('Layer blend','blendMode',LAYER_BLENDS,layer,()=>renderLayers(),false);
- section('Projection & detail');
+ const texDetails=document.createElement('wa-details');texDetails.className='advanced-settings';texDetails.summary='Texture & projection';texDetails.open=!!layer.imageData;root.append(texDetails);root=texDetails;
  const imageRow=document.createElement('div');imageRow.className='property-actions';
  imageRow.append(button(layer.imageData?'Replace image':'Load image',()=>{imageTarget=layer.id;imageFile.click();}),
    ...(layer.imageData?[button('Clear image',()=>{layer.imageData=null;gpu.setLayerImage(layer).then(()=>mark(index()));renderProperties();})]:[]));
@@ -548,26 +524,6 @@ function renderProperties(){
  }
  if(propertyContext==='generator'){
  section('Smart masks');
- const seamRow=document.createElement('div');seamRow.className='seam-fix-row';
- const seamToggle=document.createElement('input');seamToggle.type='checkbox';
- seamToggle.id='seam-fix-enabled';seamToggle.checked=gpu.seamFixEnabled;
- const seamLabel=document.createElement('label');seamLabel.htmlFor='seam-fix-enabled';
- seamLabel.textContent='Fix UV island seams in smart masks';
- seamRow.append(seamToggle,seamLabel);
- const updateSeams=()=>{
-   for(let i=0;i<layers.length;i++)gpu.markDirty(i,{smart:true,effectChanged:false});
-   mark(0,null,null,false);
- };
- seamToggle.addEventListener('change',()=>{gpu.seamFixEnabled=seamToggle.checked;updateSeams();});
- root.append(seamRow);
- root.append(numericControl({
-   name:'Seam blend width (px)',value:gpu.seamFixWidth,min:1,max:12,
-   step:.5,defaultValue:3.5,
-   onChange:value=>{gpu.seamFixWidth=value;updateSeams();}
- }));
- const seamHint=document.createElement('p');seamHint.className='property-help';
- seamHint.textContent='Matches 3D-welded mesh edges across separate UV islands, then blends the final procedural mask across both sides. Different mesh objects are never joined.';
- seamRow.title=seamHint.textContent;
  const addRow=document.createElement('div');addRow.className='mask-add-row';
  const addSelect=document.createElement('select');addSelect.id='mask-add-type';
  addSelect.setAttribute('aria-label','Add smart mask generator');
@@ -576,29 +532,15 @@ function renderProperties(){
    if(value===1)option.selected=true;
    addSelect.append(option);
  }
- const add=button('＋ Mask',()=>{
+ const add=button('Mask',()=>{
    const created=createMaskEntry(Number(addSelect.value));
    layer.masks.push(created);selectedMaskId=created.id;paintTarget='effect';expandedLayers.add(layer.id);
    mark(index(),null,created.id);renderProperties();renderLayers();
  });
- const browse=button('▦ Presets',()=>maskPresetBrowser.open());
+ add.prepend(icon('plus'));
+ const browse=button('Presets',()=>maskPresetBrowser.open());browse.prepend(icon('grid'));
  browse.id='btn-browse-masks';browse.title='Browse smart-mask preset library';
  add.id='btn-add-smart-mask';addRow.append(addSelect,add,browse);root.append(addRow);
- const list=document.createElement('div');list.className='mask-stack';
- for(let i=0;i<layer.masks.length;i++){
-   const mask=layer.masks[i];
-   const item=document.createElement('div');
-   item.className='mask-stack-item'+(mask.id===selectedMaskId?' selected':'');
-   const toggle=button(mask.enabled===false?'○':'◉',e=>{
-     e.stopPropagation();mask.enabled=mask.enabled===false;
-     mark(index(),null,mask.id,false);renderProperties();
-   });toggle.title='Enable or disable mask';
-   const label=button((i+1)+'. '+(masks.find(m=>m[1]===mask.mask)?.[0]||'Mask'),()=>{
-     selectedMaskId=mask.id;paintTarget='effect';renderProperties();renderLayers();
-   });label.className='mask-name';
-   item.append(toggle,label);list.append(item);
- }
- root.append(list);
  if(effect){
    const actions=document.createElement('div');actions.className='property-actions';
    const at=layer.masks.indexOf(effect);
@@ -607,7 +549,9 @@ function renderProperties(){
      button('↓',()=>{if(at>=layer.masks.length-1)return;[layer.masks[at+1],layer.masks[at]]=[layer.masks[at],layer.masks[at+1]];mark(index(),null,effect.id,false);renderProperties();}),
      button('− Remove',()=>{layer.masks.splice(at,1);selectedMaskId=layer.masks[Math.min(at,layer.masks.length-1)]?.id;
        mark(index(),null,null,false);renderProperties();renderLayers();})
-   );root.append(actions);
+   );
+   for(const [idx,name,title] of [[0,'upArrow','Move generator up'],[1,'downArrow','Move generator down'],[2,'trash','Remove generator']]){const b=actions.children[idx];b.replaceChildren(icon(name),...(idx===2?[document.createTextNode('Remove')]:[]));b.title=title;b.setAttribute('aria-label',title);}
+   root.append(actions);
    dropdown('Generator','mask',masks,effect,()=>{
      const id=effect.id,enabled=effect.enabled,combine=effect.combine,opacity=effect.opacity;
      Object.assign(effect,createMaskEntry(effect.mask));
@@ -632,7 +576,7 @@ function renderProperties(){
      :EDGE_ANGLE_TYPES.has(effect.mask)
      ?'Minimum face-to-face angle for real convex/concave geometry. UV seams and coplanar edges are ignored.'
      :'Maximum permitted surface angle from upward. 180° means unrestricted.';
-   root.lastElementChild.title=angleHelp.textContent;
+   if(effect.mask!==0)root.lastElementChild.title=angleHelp.textContent;
    if(effect.mask!==0){
      slider('Mask scale','scale',.1,20,.1,effect);
      slider('Noise seed','seed',0,999,1,effect);
@@ -683,19 +627,41 @@ function renderProperties(){
    empty.textContent='No smart masks: this material fills the entire surface. Add a mask to limit its coverage.';
    root.append(empty);
  }
+ const advanced=document.createElement('wa-details');advanced.className='advanced-settings';advanced.id='generator-advanced';advanced.summary='UV seam correction';root.append(advanced);
+ const seamRow=document.createElement('div');seamRow.className='seam-fix-row';
+ const seamToggle=document.createElement('input');seamToggle.type='checkbox';
+ seamToggle.id='seam-fix-enabled';seamToggle.checked=gpu.seamFixEnabled;
+ const seamLabel=document.createElement('label');seamLabel.htmlFor='seam-fix-enabled';
+ seamLabel.textContent='Fix UV island seams in smart masks';
+ seamRow.append(seamToggle,seamLabel);
+ const updateSeams=()=>{
+   for(let i=0;i<layers.length;i++)gpu.markDirty(i,{smart:true,effectChanged:false});
+   mark(0,null,null,false);
+ };
+ seamToggle.addEventListener('change',()=>{gpu.seamFixEnabled=seamToggle.checked;updateSeams();});
+ advanced.append(seamRow);
+ advanced.append(numericControl({
+   name:'Seam blend width (px)',value:gpu.seamFixWidth,min:1,max:12,
+   step:.5,defaultValue:3.5,
+   onChange:value=>{gpu.seamFixWidth=value;updateSeams();}
+ }));
+ const seamHint=document.createElement('p');seamHint.className='property-help';
+ seamHint.textContent='Matches 3D-welded mesh edges across separate UV islands, then blends the final procedural mask across both sides. Different mesh objects are never joined.';
+ seamRow.title=seamHint.textContent;
  const hint=document.createElement('p');hint.className='property-help';
  hint.textContent='Mask effects combine in listed order, then the painted mask is applied. Each generator has independent settings and can be reordered.';
  return;
  }
  section('Target');
  const paintMode=document.createElement('div');paintMode.className='paint-target-tabs';
- const layerPaint=button('◩ Layer mask',()=>{
+ const layerPaint=button('Layer mask',()=>{
    paintTarget='layer';if(tool==='restore')setTool('paint',false);renderLayers();renderProperties();
  });layerPaint.id='paint-target-layer';
- const smartPaint=button('◈ Selected smart mask',()=>{
+ const smartPaint=button('Smart mask',()=>{
    if(!effect){status('Select a smart mask to paint');return;}
    paintTarget='effect';renderLayers();renderProperties();
  });smartPaint.id='paint-target-effect';
+ layerPaint.prepend(icon('mask'));smartPaint.prepend(icon('grid'));
  layerPaint.classList.toggle('selected',paintTarget==='layer');
  smartPaint.classList.toggle('selected',paintTarget==='effect');
  smartPaint.disabled=!effect;
@@ -849,7 +815,7 @@ function setTool(name,render=true){
  $('brush-cursor').hidden=true;
  if(['paint','erase','restore'].includes(name))propertyContext='paint';
  else if(name==='orbit'&&propertyContext==='paint')propertyContext=paintTarget==='effect'?'generator':'material';
- ['orbit','paint','erase','restore','sample'].forEach(id=>$('tool-'+id)?.classList.toggle('active',id===name));
+ ['orbit','paint','erase','restore','sample'].forEach(id=>{const el=$('tool-'+id);el?.classList.toggle('active',id===name);el?.setAttribute('aria-pressed',String(id===name));});
  $('tool-restore').disabled=paintTarget!=='effect'||!currentLayer()?.masks.some(m=>m.id===selectedMaskId);
  gpu.controls.enabled=name==='orbit'&&!uvTab;
  gpu.renderer.domElement.style.cursor=name==='orbit'?'grab':'crosshair';
@@ -1126,6 +1092,7 @@ window.addEventListener('keydown',e=>{
   if(e.key.toLowerCase()==='f')gpu.frame();
 });
 renderLayers();renderProperties();refreshPreview();
+initializeWorkspace();
 if(new URLSearchParams(location.search).get('smoke')==='1'){
   $('resolution').value='256';
   $('samples').value='8';

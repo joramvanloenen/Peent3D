@@ -2,7 +2,15 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **low-poly meshes**. It runs as an Electron desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.5.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.6.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+
+## What's new in v0.6.0 — Modern component workspace
+
+- Web Awesome (MIT) standard buttons, tooltips, collapsible advanced settings and accessible split panels; Lit light-DOM components for fast scrub controls and a keyed layer tree. Lucide line icons are bundled locally. No remote fonts, CDN or runtime UI service is required.
+- Resizable inspector width and independent Layers/Properties heights, saved locally. Drag a grip to reorder layers or use the up/down buttons. Each pane scrolls independently.
+- One selected-layer blend/opacity strip and one expandable layer/mask tree; generator editing and procedural options are shown only in their applicable property context. UV seam correction and texture projection are collapsible.
+- Integrated scrub fields combine a drag-adjusted value and exact numeric entry, with keyboard arrows and reset. The same component powers brush size, hardness, flow and grayscale value.
+- Layer rows use keyed rendering and thumbnail updates are cached on the actual canvas, avoiding reconstruction of the entire layer list on every selection. The GPU and mesh worker architecture is unchanged. Library dialogs use the same compact dark design system.
 
 ## What's new in v0.5.0 — Compact painting workspace
 

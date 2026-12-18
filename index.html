@@ -1,63 +1,80 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="wa-dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:5173; worker-src 'self' blob:; object-src 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: ws://127.0.0.1:5173; worker-src 'self' blob:; object-src 'none';" />
   <title>Peent3D</title>
 </head>
 <body>
  <div id="app">
   <header class="topbar">
-   <div class="brand"><span class="brand-mark">◈</span><span>PEENT<span class="thin">3D</span></span></div>
-   <div class="top-actions">
-     <button id="btn-import">Import</button>
-     <button id="btn-mesh-maps" title="Mesh-map bake settings">◈ Mesh maps</button>
-     <button id="btn-material-browser" title="Saved material library">▦ Materials</button>
-     <button id="btn-project">Save</button>
-     <button id="btn-load">Open</button>
-     <button id="btn-export" class="primary">Export</button>
+   <div class="brand"><div class="brand-mark"><peent-icon name="box"></peent-icon></div><span>Peent<span class="thin">3D</span></span></div>
+   <div class="file-actions top-actions">
+     <wa-button id="btn-import" appearance="plain" size="s" aria-label="Import mesh"><peent-icon slot="start" name="upload"></peent-icon>Import</wa-button>
+     <wa-button id="btn-load" appearance="plain" size="s" aria-label="Open project"><peent-icon slot="start" name="open"></peent-icon>Open</wa-button>
+     <wa-button id="btn-project" appearance="plain" size="s" aria-label="Save project"><peent-icon slot="start" name="save"></peent-icon>Save</wa-button>
+   </div>
+   <div class="top-actions project-actions">
+     <wa-button id="btn-material-browser" appearance="plain" size="s"><peent-icon slot="start" name="layers"></peent-icon>Materials</wa-button>
+     <wa-button id="btn-mesh-maps" appearance="plain" size="s"><peent-icon slot="start" name="grid"></peent-icon>Mesh maps</wa-button>
+     <wa-button id="btn-export" class="primary" variant="brand" size="s"><peent-icon slot="start" name="download"></peent-icon>Export</wa-button>
    </div>
   </header>
   <main class="workspace">
-   <aside class="toolbar">
-     <button id="tool-orbit" class="tool active" title="Orbit (V)">◎<small>View</small></button>
-     <button id="tool-paint" class="tool" title="Paint mask (B)">◉<small>Paint</small></button>
-     <button id="tool-erase" class="tool" title="Erase mask (E)">◌<small>Erase</small></button>
-     <button id="tool-restore" class="tool" title="Restore generated mask (R)">↺<small>Restore</small></button>
-     <button id="tool-sample" class="tool" title="Sample model base color (I)">⌾<small>Pick</small></button>
+   <aside class="toolbar" aria-label="Painting tools">
+     <wa-button id="tool-orbit" class="tool active" aria-pressed="true" appearance="plain" size="s" aria-label="Orbit (V)"><peent-icon name="hand"></peent-icon></wa-button>
+     <wa-button id="tool-paint" class="tool" appearance="plain" size="s" aria-label="Paint (B)"><peent-icon name="brush"></peent-icon></wa-button>
+     <wa-button id="tool-erase" class="tool" appearance="plain" size="s" aria-label="Erase (E)"><peent-icon name="eraser"></peent-icon></wa-button>
+     <wa-button id="tool-restore" class="tool" appearance="plain" size="s" aria-label="Restore generated mask (R)"><peent-icon name="restore"></peent-icon></wa-button>
+     <wa-button id="tool-sample" class="tool" appearance="plain" size="s" aria-label="Pick color (I)"><peent-icon name="pipette"></peent-icon></wa-button>
      <div class="tool-divider"></div>
-     <button id="btn-reset-camera" class="tool" title="Frame object (F)">⌖<small>Frame</small></button>
+     <wa-button id="btn-reset-camera" class="tool" appearance="plain" size="s" aria-label="Frame object (F)"><peent-icon name="frame"></peent-icon></wa-button>
+     <wa-tooltip for="tool-orbit" placement="right">Orbit · V</wa-tooltip>
+     <wa-tooltip for="tool-paint" placement="right">Paint · B</wa-tooltip>
+     <wa-tooltip for="tool-erase" placement="right">Erase · E</wa-tooltip>
+     <wa-tooltip for="tool-restore" placement="right">Restore generator · R</wa-tooltip>
+     <wa-tooltip for="tool-sample" placement="right">Sample color · I</wa-tooltip>
+     <wa-tooltip for="btn-reset-camera" placement="right">Frame object · F</wa-tooltip>
    </aside>
-   <section class="stage">
+   <wa-split-panel id="workspace-split" primary="end" position="27" snap="350px">
+   <section class="stage" slot="start">
     <div class="view-header">
-     <div class="view-tabs"><button id="tab-3d" class="selected">3D view</button><button id="tab-uv">UV / Map view</button></div>
-     <div class="view-controls"><label>Preview <select id="channel-view"><option value="material">Material</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Curvature (legacy)</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
+     <div class="view-tabs" role="group" aria-label="Viewport"><button id="tab-3d" class="selected"><peent-icon name="box"></peent-icon>3D</button><button id="tab-uv"><peent-icon name="grid"></peent-icon>2D / UV</button></div>
+     <div class="view-controls"><label><peent-icon name="eye"></peent-icon><select id="channel-view"><option value="material">Material</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Curvature (legacy)</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
     </div>
     <div id="quick-toolbar" class="quick-toolbar"><div id="quick-material" class="quick-group"></div><div id="quick-brush" class="quick-group" hidden></div></div>
     <div id="viewport" class="viewport"><div id="brush-cursor" aria-hidden="true" hidden></div><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div></div>
     <div class="stage-footer"><span id="mesh-info">Default cube</span><span id="gpu-info">GPU initialization…</span><span id="status">Ready</span></div>
    </section>
-   <aside class="inspector">
+   <aside class="inspector" slot="end">
+     <wa-split-panel id="inspector-split" orientation="vertical" primary="start" position="38" snap="305px">
      
-     <section class="panel layers-panel">
-      <div class="panel-heading"><h3>Layers &amp; masks</h3><div class="inline-buttons"><select id="new-layer-preset" aria-label="New layer preset" title="Pick a material preset"><option value="0">Base iron</option><option value="1">Painted coating</option><option value="2">Fine edge wear</option><option value="3">Cavity deposits</option><option value="4" selected>Iron oxidation</option><option value="5">Settled dust</option><option value="6">Surface streaks</option><option value="7">Gravity leaks</option><option value="8">Fine scratches</option></select><button id="btn-add-layer" title="New material layer">＋</button><button id="btn-duplicate-layer" title="Duplicate selected material layer with painted masks">⧉</button><button id="btn-remove-layer" title="Remove selected layer">−</button></div></div>
+     <section class="panel layers-panel" slot="start">
+      <div class="panel-heading"><h3><peent-icon name="layers"></peent-icon>Layers</h3><div class="inline-buttons">
+        <wa-button id="btn-duplicate-layer" appearance="plain" size="xs" title="Duplicate layer" aria-label="Duplicate layer"><peent-icon name="copy"></peent-icon></wa-button>
+        <wa-button id="btn-remove-layer" appearance="plain" size="xs" title="Delete layer" aria-label="Delete layer"><peent-icon name="trash"></peent-icon></wa-button>
+       </div></div>
+      <div class="layer-add-bar"><select id="new-layer-preset" aria-label="New layer preset" title="Pick a material preset"><option value="0">Base iron</option><option value="1">Painted coating</option><option value="2">Fine edge wear</option><option value="3">Cavity deposits</option><option value="4" selected>Iron oxidation</option><option value="5">Settled dust</option><option value="6">Surface streaks</option><option value="7">Gravity leaks</option><option value="8">Fine scratches</option></select><wa-button id="btn-add-layer" size="s" appearance="filled" aria-label="Add material layer"><peent-icon slot="start" name="plus"></peent-icon>Add</wa-button></div>
+      <div class="layer-composite-bar" id="layer-composite-bar" aria-label="Selected layer blending"></div>
       <div id="layer-list" class="layer-list"></div>
-      <div class="layer-bottom"><button id="btn-layer-up" title="Move toward top">↑ Move up</button><button id="btn-layer-down" title="Move toward bottom">↓ Move down</button></div>
+      <div class="layer-bottom"><span id="layer-count"></span><wa-button id="btn-layer-up" appearance="plain" size="xs" title="Move up" aria-label="Move up"><peent-icon name="upArrow"></peent-icon></wa-button><wa-button id="btn-layer-down" appearance="plain" size="xs" title="Move down" aria-label="Move down"><peent-icon name="downArrow"></peent-icon></wa-button></div>
      </section>
-     <section class="panel properties-panel">
+     <section class="panel properties-panel" slot="end">
       <div class="panel-heading"><h3 id="property-title">Properties</h3></div>
       <nav id="property-tabs" class="property-tabs" aria-label="Property context"></nav>
       <div id="layer-properties"><div class="subtle">Select a layer to edit.</div></div>
      </section>
+     </wa-split-panel>
    </aside>
+   </wa-split-panel>
   </main>
   <div class="mesh-bake-overlay" id="mesh-bake-dialog" role="dialog" aria-modal="true" aria-label="Mesh maps bake settings" hidden>
     <section class="mesh-bake-panel">
      <div class="mesh-bake-head">
-      <div><div class="material-eyebrow">GEOMETRY / ONE-TIME BAKE</div><h2>Mesh maps</h2>
+      <div><h2>Mesh maps</h2>
        <p>Bake geometry maps once for this mesh. All materials and smart masks reuse them.</p></div>
-      <button id="mesh-bake-close" aria-label="Close mesh-map settings">×</button>
+      <wa-button id="mesh-bake-close" appearance="plain" size="s" aria-label="Close mesh-map settings"><peent-icon name="x"></peent-icon></wa-button>
      </div>
      <div class="mesh-bake-controls">
       <div class="row"><label for="resolution">Resolution</label><select id="resolution"><option value="256">256 px</option><option value="512">512 px</option><option value="1024">1024 px</option><option value="2048" selected>2048 px · Default</option></select></div>
@@ -66,7 +83,7 @@
       <p class="subtle">AO, bent normals, thickness, curvature, IDs, position, coverage and geometric edge data.</p>
       <div id="map-bake-status" class="mesh-bake-status">Ready for initial bake</div>
      </div>
-     <div class="mesh-bake-actions"><button id="mesh-bake-cancel">Close</button><button id="btn-bake" class="primary">✧ &nbsp;Rebake mesh maps</button></div>
+     <div class="mesh-bake-actions"><wa-button id="mesh-bake-cancel" appearance="plain" size="s">Close</wa-button><wa-button id="btn-bake" class="primary" variant="brand" size="s"><peent-icon slot="start" name="grid"></peent-icon>Rebake mesh maps</wa-button></div>
     </section>
    </div>
    <section id="operation-progress" class="operation-progress" aria-label="Background operation" hidden>
