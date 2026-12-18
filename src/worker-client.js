@@ -33,7 +33,7 @@ export async function importMesh(file,onProgress){
 }
 export async function unwrapMesh(model,options,{onProgress,signal}={}){
   const names=['position','normal','aId','aMeshId'];
-  const source={...model,geometry:packGeometry(model.geometry,names,true)};
+  const source={...model,polygonIds:model.polygonIds?.slice()??null,geometry:packGeometry(model.geometry,names,true)};
   const result=await runMeshJob('unwrap',{model:source,options},{onProgress,signal,WorkerClass:UVWorker});
   return unpackModel(result);
 }
@@ -45,9 +45,12 @@ export async function expandBakeMesh(model,onProgress){
   if(!model.compact)return model.geometry;
   // Copy just the compact source streams into the expansion worker. The
   // viewport continues using the original indexed buffers.
-  const source={...model,geometry:packGeometry(model.geometry,undefined,true)};
+  const source={...model,polygonIds:null,geometry:packGeometry(model.geometry,undefined,true)};
   const result=await runMeshJob('expand',{model:source},{onProgress});
   return unpackGeometry(result);
+}
+export function prepareFillTopology(geometry,onProgress){
+  return runMeshJob('fillTopology',{geometry:packGeometry(geometry,['position','uv','aMeshId'],true)},{onProgress});
 }
 export async function runBakeAnalysis(model,needed,onProgress=()=>{},{maxTextureSize=16384}={}){
   const queue=BAKE_TASKS.filter(job=>needed.includes(job.id));

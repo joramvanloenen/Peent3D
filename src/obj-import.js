@@ -134,9 +134,9 @@ export function parseCompactOBJ(input,name,onProgress=()=>{}){
     if(!flat){next[j]=head[p];head[p]=j;}
     return j;
   }
-  const indices=new Uint32Array(triangles*3),parts=[];
+  const indices=new Uint32Array(triangles*3),polygonIds=new Uint32Array(triangles),parts=[];
   const first=new Int32Array(3);let previous=new Int32Array(3),current=new Int32Array(3);
-  let t=0,part=null,group=null,newObject=true,newMaterial=true;
+  let t=0,polygon=0,part=null,group=null,newObject=true,newMaterial=true;
   function addTriangle(a,b,c){
     if(newObject||!part){
       part={start:t,count:0,meshId:parts.length,hasUV:false,groups:[]};parts.push(part);
@@ -155,7 +155,7 @@ export function parseCompactOBJ(input,name,onProgress=()=>{}){
       fx/=l;fy/=l;fz/=l;
     }
     const o=t*3;indices[o]=intern(a,flat);indices[o+1]=intern(b,flat);indices[o+2]=intern(c,flat);
-    t++;part.count++;group.count++;
+    polygonIds[t]=polygon;t++;part.count++;group.count++;
   }
   // Pass 2b: parse face tokens straight into the compact index buffer.
   // Relative negative indices are resolved against declarations seen so far.
@@ -173,6 +173,7 @@ export function parseCompactOBJ(input,name,onProgress=()=>{}){
         const tmp=previous;previous=current;current=tmp;
         corners++;start=e;
       }
+      if(corners>=3)polygon++;
     }else{
       const c=text.charCodeAt(i),after=text.charCodeAt(i+1);
       if((c===111||c===103)&&(i+1===end||whitespace(after)))newObject=true;
@@ -186,6 +187,6 @@ export function parseCompactOBJ(input,name,onProgress=()=>{}){
   onProgress('Normalizing indexed geometry…');
   return makeCompactModel({
     positions:trim(positions,used*3),uvs:trim(uvs,used*2),normals:trim(normals,used*3),
-    indices:used<=65536?new Uint16Array(indices):indices,parts,name
+    indices:used<=65536?new Uint16Array(indices):indices,parts,name,polygonIds:polygon<triangles?polygonIds:null
   });
 }

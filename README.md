@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.6.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.9.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -280,3 +280,17 @@ The feature baker now uses the same canonical padded 3D position and triangle ID
 - Optional seam correction is restricted to matched smooth geometric edges and ray-derived maps; exact 3D edge and curvature fields are never blurred merely because a UV island ends.
 - Existing projects automatically bake with the improved geometry pipeline when opened. UVs must still be non-overlapping and have sufficient resolution and padding for distinct surfaces.
 - `npm run test:geometry-ui` checks actual GPU texels on split and continuous UV fixtures, in addition to the CPU topology and dense mesh regression tests.
+
+
+## v0.9.0 — Region fills
+
+Press **G** or click the fill bucket, select a region mode in the viewport toolbar, then click the model or the UV view. Use **Value** for grayscale, **X** or **B/W** to switch between black and white, and Ctrl+Z/Ctrl+Shift+Z to undo and redo. All modes apply to the selected layer paint mask or individual smart-mask correction. Choose a foreground color and **Paint layer** to create a new editable color layer with an empty mask.
+
+| Mode | Region |
+| --- | --- |
+| Triangle | One actual mesh triangle |
+| Polygon | All triangles of the original OBJ face, including quads and n-gons; already-triangulated inputs (including glTF/GLB and older project meshes without polygon IDs) behave like Triangle |
+| Mesh | All polygons connected by shared welded 3D edges within the same imported mesh, including across UV seams |
+| UV chunk | Connected surface triangles sharing matching UV edges, stopping at UV borders |
+
+Original OBJ polygon IDs survive Auto UV and compact project saves. Mesh and UV regions are prepared once in a background worker on the first connected fill; later fills use cached GPU lookup data. The fill is a single GPU mask pass over the baked triangle IDs rather than a CPU per-pixel flood fill. Existing UVs must not overlap if their surfaces need independently painted textures. Bake mesh maps first. Run `npm run test:fill-ui` after building to exercise actual GPU fill pixels, undo/redo and smart-mask overrides.

@@ -7,6 +7,7 @@ import {expandForBake,makeCompactModel} from './compact-geometry.js';
 import {buildEdgeNeighborhood} from './edge.js';
 import {buildRunoffAtlas} from './runoff.js';
 import {buildUVSeamAtlas} from './seams.js';
+import {buildFillTopology} from './fill-topology.js';
 
 export function packAttributes(geometry,names=Object.keys(geometry.attributes),copy=false){
   return Object.fromEntries(names.map(name=>{
@@ -135,7 +136,12 @@ export async function executeMeshJob(task,payload,onProgress=()=>{}){
         start+=part.count;
       }
       if(start!==triangles)throw Error('Incomplete mesh groups');
-      model=makeCompactModel({positions,normals,uvs,indices,parts:mesh.parts,name:data.name});
+      let polygonIds=null;
+      if(mesh.polygonIds!=null){
+        if(!Array.isArray(mesh.polygonIds)||mesh.polygonIds.length!==triangles||mesh.polygonIds.some(v=>!Number.isInteger(v)||v<0||v>=triangles))throw Error('Invalid polygon IDs');
+        polygonIds=new Uint32Array(mesh.polygonIds);
+      }
+      model=makeCompactModel({positions,normals,uvs,indices,parts:mesh.parts,name:data.name,polygonIds});
     }else{
       const g=new THREE.BufferGeometry();
       for(const key of ['position','normal','uv']){
@@ -150,6 +156,7 @@ export async function executeMeshJob(task,payload,onProgress=()=>{}){
   }
   const geometry=unpackGeometry(payload.geometry);
   switch(task){
+    case 'fillTopology': return buildFillTopology(geometry,onProgress);
     case 'analysis': {
       const result=prepareBakeGeometry({geometry,missingUVs:payload.missingUVs,analysisReady:false});
       return {attributes:packAttributes(geometry,ANALYSIS_ATTRIBUTES),

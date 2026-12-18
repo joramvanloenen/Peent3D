@@ -286,3 +286,10 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .row-delete:hover,.row-delete:focus-visible{color:#ff967f;opacity:1}
 .paint-correction-row{padding-left:42px}
 .paint-correction-row>peent-icon{width:15px;height:15px}
+
+/* Region fill controls replace the brush sliders while the bucket is active. */
+.fill-mode-group{display:inline-flex;align-items:center;gap:0;flex-wrap:wrap}
+.quick-group .fill-mode-group button{border-radius:0;margin-left:-1px;padding:0 7px;white-space:nowrap}
+.quick-group .fill-mode-group button:first-child{border-radius:5px 0 0 5px;margin-left:0}
+.quick-group .fill-mode-group button:last-child{border-radius:0 5px 5px 0}
+.quick-group .fill-mode-group button[aria-pressed="true"]{position:relative;z-index:1;background:#423327;border-color:#80583e;color:#ffad72}

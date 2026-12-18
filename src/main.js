@@ -141,7 +141,13 @@ let foregroundColor=layers.at(-1)?.color||'#888888',colorEditTarget='foreground'
 let selectedMaskId=layers.at(-1)?.masks?.[0]?.id;
 let tool='orbit',uvTab=false,painting=false,lastPaintPoint=null;
 let propertyContext='material',temporaryOrbit=false,sampleReturnTool='orbit';
-let brushValue=1;
+let brushValue=1,fillMode='triangle';
+const fillModes=[
+ ['triangle','Triangle','Fill one mesh triangle'],
+ ['polygon','Polygon','Fill the original polygon (triangle for triangulated files)'],
+ ['mesh','Mesh','Fill the connected 3D surface, including across UV seams'],
+ ['uv','UV chunk','Fill one connected UV island; stop at UV borders']
+];
 let paintTarget='layer',strokeLayerId=null,strokeMaskId=null,strokeLastHit=null;
 let paintQueue=[],paintRAF=0,paintSeed=0,strokeInputRAF=0,pendingStrokeEvent=null;
 let brushPreset='soft',brushShape=0,brushRadius=.17,brushHardness=.17,brushStrength=.48;
@@ -288,12 +294,12 @@ const layerThumbState=new WeakMap();
 let draggedLayer=null;
 function selectLayerRow(layer){
  selected=layer.id;selectedMaskId=layer.masks[0]?.id;
- paintTarget='layer';propertyContext='material';setTool('orbit',false);gpu.selectedLayerId=selected;
+ paintTarget='layer';propertyContext=tool==='fill'?'paint':'material';setTool(tool==='fill'?'fill':'orbit',false);gpu.selectedLayerId=selected;
  expandedLayers.add(layer.id);renderLayers();renderProperties();refreshPreview();
 }
 function addPaintMask(layer){
  layer.paintMaskEnabled=true;expandedLayers.add(layer.id);
- selected=layer.id;paintTarget='layer';propertyContext='paint';setTool('paint',false);
+ selected=layer.id;paintTarget='layer';propertyContext='paint';setTool(tool==='fill'?'fill':'paint',false);
  mark(layers.indexOf(layer),'paint');renderLayers();renderProperties();refreshPreview();
 }
 function removePaintMask(layer){
@@ -327,11 +333,13 @@ function rowDelete(label,action){
 function selectPaintRow(layer,e){
  const same=selected===layer.id;selected=layer.id;
  if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='paintMask'?'material':'paintMask';
- paintTarget='layer';propertyContext='paint';setTool('paint',false);renderLayers();renderProperties();refreshPreview();
+ paintTarget='layer';propertyContext='paint';setTool(tool==='fill'?'fill':'paint',false);renderLayers();renderProperties();refreshPreview();
 }
 function selectGeneratorRow(layer,mask,e){
  const same=selected===layer.id&&selectedMaskId===mask.id;
- selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';propertyContext='generator';setTool('orbit',false);
+ selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';
+ const keepFill=tool==='fill'&&!isModifier(mask.mask);
+ propertyContext=keepFill?'paint':'generator';setTool(keepFill?'fill':'orbit',false);
  if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='selectedEffect'?'material':'selectedEffect';
  gpu.selectedLayerId=selected;renderLayers();renderProperties();refreshPreview();
 }
@@ -446,9 +454,9 @@ function newColorPaintLayer(){
   height:src.height,variation:0,mask:0,masks:[]});
  const at=layers.length;layers.push(layer);gpu.layers=layers;
  gpu.fillMask(layer,0);selected=layer.id;selectedMaskId=null;paintTarget='layer';propertyContext='paint';expandedLayers.add(selected);
- brushValue=1;setTool('paint',false);$('channel-view').value='material';
+ brushValue=1;setTool(tool==='fill'?'fill':'paint',false);$('channel-view').value='material';
  mark(at);renderLayers();renderProperties();refreshPreview();
- status('New color layer · paint to reveal the material');
+ status('New color layer · '+(tool==='fill'?'click a region to reveal the material':'paint to reveal the material'));
 }
 function pickBrush(id){
  const p=findBrushPreset(id);brushPreset=p.id;brushShape=p.shape;brushRadius=p.radius;brushHardness=p.hardness;brushStrength=p.strength;
@@ -457,8 +465,8 @@ function pickBrush(id){
 let quickToolbarKey='';
 function renderQuickToolbar(){
  const material=$('quick-material'),brush=$('quick-brush');
- const layer=currentLayer(),activeTool=tool==='sample'?sampleReturnTool:tool,active=['paint','erase','restore'].includes(activeTool);
- const key=JSON.stringify([layer?.id,activeTool,busy,!!gpu.maps.position,brushPreset,brushRadius,brushHardness,brushStrength,brushValue]);
+ const layer=currentLayer(),activeTool=tool==='sample'?sampleReturnTool:tool,active=['paint','erase','restore','fill'].includes(activeTool);
+ const key=JSON.stringify([layer?.id,activeTool,busy,!!gpu.maps.position,brushPreset,brushRadius,brushHardness,brushStrength,brushValue,fillMode]);
  if(key===quickToolbarKey)return;
  quickToolbarKey=key;
  material.replaceChildren();brush.replaceChildren();
@@ -470,14 +478,23 @@ function renderQuickToolbar(){
   material.append(create);
  }
  if(!active||!layer)return;
+ const slider=(name,id,min,max,step,value,fn)=>brush.append(createScrub({name,id,min,max,step,value,onChange:fn,compact:true,defaultValue:value}));
+ if(activeTool==='fill'){
+  const modes=document.createElement('div');modes.className='fill-mode-group';modes.setAttribute('role','group');modes.setAttribute('aria-label','Fill region');
+  for(const [id,label,description] of fillModes){
+   const b=button(label,()=>{fillMode=id;renderQuickToolbar();});b.id='fill-mode-'+id;b.title=description;b.setAttribute('aria-pressed',String(fillMode===id));modes.append(b);
+  }
+  brush.append(modes);slider('Value','quick-fill-value',0,1,.01,brushValue,v=>brushValue=v);
+  const invert=button('B/W',()=>{brushValue=brushValue===0?1:0;renderQuickToolbar();});invert.id='fill-invert';invert.title='Switch between black and white (X)';invert.setAttribute('aria-label','Switch fill value between black and white');brush.append(invert);
+ }else{
  const select=document.createElement('select');select.id='brush-preset';select.title='Brush preset';select.setAttribute('aria-label','Brush preset');
  for(const p of BRUSH_PRESETS){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o);}
  select.value=brushPreset;select.onchange=()=>pickBrush(select.value);brush.append(select);
- const slider=(name,id,min,max,step,value,fn)=>brush.append(createScrub({name,id,min,max,step,value,onChange:fn,compact:true,defaultValue:value}));
  slider('Size','quick-size',.005,.6,.005,brushRadius,v=>brushRadius=v);
  slider('Hardness','quick-hardness',.01,.99,.01,brushHardness,v=>brushHardness=v);
  slider('Flow','quick-flow',.02,1,.01,brushStrength,v=>brushStrength=v);
  if(activeTool==='paint')slider('Mask','quick-value',0,1,.01,brushValue,v=>brushValue=v);
+ }
  const undo=button('',()=>undoRedo(false));undo.append(icon('undo'));undo.id='btn-undo-paint';undo.title='Undo stroke (Ctrl+Z)';undo.setAttribute('aria-label','Undo stroke');
  const redo=button('',()=>undoRedo(true));redo.append(icon('redo'));redo.id='btn-redo-paint';redo.title='Redo stroke (Ctrl+Shift+Z)';redo.setAttribute('aria-label','Redo stroke');
  brush.append(undo,redo);
@@ -490,7 +507,7 @@ function setContext(context){
  propertyContext=context;
  if(context==='paint'){
    if(paintTarget==='effect'&&!layer.masks.some(m=>m.id===selectedMaskId&&!isModifier(m.mask)))paintTarget='layer';
-   if(!['paint','erase','restore'].includes(tool))setTool('paint',false);
+   if(!['paint','erase','restore','fill'].includes(tool))setTool('paint',false);
  }else{
    if(context==='material')paintTarget='layer';
    else if(layer.masks.length)paintTarget='effect';
@@ -768,6 +785,7 @@ function renderProperties(){
    );
  }
  root.append(maskActions);
+ if(tool==='fill')return;
  section('Brush dynamics');
  for(const [name,key,min,max,step,get,set] of [
    ['Spacing','brushSpacing',.07,.75,.01,()=>brushSpacing,v=>brushSpacing=v],
@@ -780,7 +798,7 @@ function renderProperties(){
    const restore=button('Restore generated coverage',()=>setTool('restore'));restore.id='tool-restore-inline';restore.className='wide';root.append(restore);
  }
  const brushHelp=document.createElement('p');brushHelp.className='property-help';
- brushHelp.textContent='Alt + drag: orbit · [ / ]: size · X: paint/erase · C: color · N: new paint layer · I: sample · B/E/R: tools.';
+ brushHelp.textContent='Alt + drag: orbit · [ / ]: size · X: paint/erase · C: color · N: new paint layer · I: sample · B/E/R/G: tools.';
  root.append(brushHelp);
 }
 function normalizeLayerMasksIfMissing(layer){
@@ -885,9 +903,9 @@ function setTool(name,render=true){
  if(name==='sample'&&tool!=='sample'){sampleReturnTool=tool;status('Click the model or UV view to sample base color');}
  tool=name;temporaryOrbit=false;
  $('brush-cursor').hidden=true;
- if(['paint','erase','restore'].includes(name))propertyContext='paint';
+ if(['paint','erase','restore','fill'].includes(name))propertyContext='paint';
  else if(name==='orbit'&&propertyContext==='paint')propertyContext=paintTarget==='effect'?'generator':'material';
- ['orbit','paint','erase','restore','sample'].forEach(id=>{const el=$('tool-'+id);el?.classList.toggle('active',id===name);el?.setAttribute('aria-pressed',String(id===name));});
+ ['orbit','paint','erase','restore','fill','sample'].forEach(id=>{const el=$('tool-'+id);el?.classList.toggle('active',id===name);el?.setAttribute('aria-pressed',String(id===name));});
  $('tool-restore').disabled=paintTarget!=='effect'||!currentLayer()?.masks.some(m=>m.id===selectedMaskId&&!isModifier(m.mask));
  gpu.controls.enabled=name==='orbit'&&!uvTab;
  gpu.renderer.domElement.style.cursor=name==='orbit'?'grab':'crosshair';
@@ -896,6 +914,7 @@ function setTool(name,render=true){
 $('tool-orbit').onclick=()=>setTool('orbit');
 $('tool-paint').onclick=()=>setTool('paint');
 $('tool-erase').onclick=()=>setTool('erase');
+$('tool-fill').onclick=()=>setTool('fill');
 $('tool-restore').onclick=()=>setTool('restore');
 $('tool-sample').onclick=()=>{sampleTarget='foreground';setTool('sample');};
 $('btn-reset-camera').onclick=()=>gpu.frame();
@@ -932,6 +951,22 @@ function queueStrokeDabs(){
 function hitForEvent(e){
  return uvTab?gpu.pickUV(e.clientX,e.clientY):gpu.pick(e.clientX,e.clientY);
 }
+async function applyFill(layer,maskId,triangle){
+ const mode=fillMode,value=brushValue;
+ if(!Number.isInteger(triangle))return;
+ try{
+   if(['mesh','uv'].includes(mode)&&!gpu.fillRegions){
+     beginOperation('Preparing fill regions','Analyzing connected mesh and UV regions…');
+     try{await paintOpportunity();await gpu.prepareFillRegions(reportOperation);}
+     finally{endOperation();}
+   }
+   if(gpu.fillRegion(layer,triangle,mode,value,maskId)){
+     mark(layers.indexOf(layer),maskId?'maskPaint':'paint',maskId,false);
+     renderLayers();
+     status(fillModes.find(m=>m[0]===mode)[1]+' fill · '+Math.round(value*100)+'%'+(mode==='polygon'&&!gpu.model.polygonIds?' · triangulated mesh':''));
+   }
+ }catch(error){console.error(error);status('Fill failed · '+error.message);}
+}
 canvas.addEventListener('pointerdown',e=>{
  if(tool==='orbit'||temporaryOrbit||e.altKey||e.button!==0||busy||!gpu.maps.position)return;
  if(tool==='sample'){
@@ -944,6 +979,7 @@ canvas.addEventListener('pointerdown',e=>{
  if(!maskId&&layer.paintMaskEnabled===false){status('Add a paint mask before painting');return;}
  const hit=hitForEvent(e);
  if(!hit)return;
+ if(tool==='fill'){e.preventDefault();void applyFill(layer,maskId,hit.triangle);return;}
  painting=true;strokeLayerId=layer.id;strokeMaskId=maskId;
  strokeLastHit=null;paintSeed++;
  gpu.beginPaintStroke(layer,maskId);
@@ -1143,6 +1179,7 @@ async function projectData(){
   if(model.compact){
     mesh.index=g.index?Array.from(g.index.array):null;
     mesh.parts=model.parts;
+    if(model.polygonIds)mesh.polygonIds=Array.from(model.polygonIds);
   }
   return {
     format:'peent3d',version:model.compact?2:1,name:model.name,resolution:gpu.size,
@@ -1234,12 +1271,14 @@ window.addEventListener('keydown',e=>{
   if(e.key==='['||e.key===']'){
    e.preventDefault();brushRadius=Math.max(.005,Math.min(.6,Math.round(brushRadius*(e.key===']'?1.2:1/1.2)*200)/200));renderQuickToolbar();return;
   }
+  if(e.key.toLowerCase()==='x'&&tool==='fill'){brushValue=brushValue===0?1:0;renderQuickToolbar();return;}
   if(e.key.toLowerCase()==='x'&&['paint','erase'].includes(tool)){setTool(tool==='erase'?'paint':'erase');return;}
   if(e.key.toLowerCase()==='c'){$('quick-material').querySelector('.color-button')?.click();return;}
   if(e.key.toLowerCase()==='n'){newColorPaintLayer();return;}
   if(e.key.toLowerCase()==='i'){sampleTarget='foreground';setTool('sample');}
   if(e.key.toLowerCase()==='b')setTool('paint');
   if(e.key.toLowerCase()==='e')setTool('erase');
+  if(e.key.toLowerCase()==='g')setTool('fill');
  if(e.key.toLowerCase()==='r')setTool('restore');
   if(e.key.toLowerCase()==='v')setTool('orbit');
   if(e.key.toLowerCase()==='f')gpu.frame();
@@ -1249,6 +1288,14 @@ initializeWorkspace();
 if(new URLSearchParams(location.search).get('smoke')==='1'){
   $('resolution').value='256';
   $('samples').value='8';
+  window.__peentPick3D=(x,y)=>{const hit=gpu.pick(x,y);return hit?.uv?.toArray()??null;};
+  window.__peentReadPaintPixel=(u,v,effect=false)=>{
+    const rt=effect?gpu.effectPaintMasks.get(selectedMaskId):gpu.paintMasks.get(selected);
+    if(!rt)throw Error('Missing test paint mask');
+    const pixels=new Uint8Array(4);
+    gpu.renderer.readRenderTargetPixels(rt,Math.min(rt.width-1,Math.max(0,Math.floor(rt.width*u))),Math.min(rt.height-1,Math.max(0,Math.floor(rt.height*v))),1,1,pixels);
+    return Array.from(pixels);
+  };
   window.__peentReadBakedPixel=(name,u,v,threshold=null)=>{
     const rt=name==='edges'&&threshold!==null?gpu._edgeMap(threshold):gpu.maps[name];
     if(!rt)throw Error('Missing test map '+name);

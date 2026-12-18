@@ -35,6 +35,9 @@ jobs:
       - name: Read back cavity and angle maps on UV-seam fixtures
         run: npm run test:geometry-ui
         timeout-minutes: 10
+      - name: Verify triangle, polygon, mesh and UV chunk fills
+        run: npm run test:fill-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12
@@ -46,9 +49,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release
-          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.8.1_x64-portable.exe
+          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.9.0_x64-portable.exe
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe release/
-          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.8.1_x64-portable.exe) -PassThru
+          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.9.0_x64-portable.exe) -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "Tauri app exited early: $($app.ExitCode)" }
           Stop-Process -Id $app.Id -Force
@@ -56,11 +59,14 @@ jobs:
       - name: Publish direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.8.1-preview
+          tag_name: v0.9.0-preview
           target_commitish: ${{ github.sha }}
-          name: Peent3D v0.8.1 — 3D geometry-only edge and cavity baking
+          name: Peent3D v0.9.0 — Region fill tools
           prerelease: true
           body: |
+            - Region fill (G) works in the 3D and UV views on color layers, layer masks and individual smart-mask corrections. Triangle, source Polygon, connected Mesh and UV chunk modes have a compact selector, adjustable grayscale and black/white toggle (X). Undo and redo are supported.
+            - Mesh and UV island connectivity is prepared lazily in a background worker; no extra mesh-import or bake analysis. Polygon IDs from OBJ source faces survive auto UV and project save/load; triangulated files use triangle fill.
+            - GPU pixel-readback regression verifies the four fill modes on connected quads with a UV cut and a disconnected shell.
             - Geometric edge and cavity baking uses mesh-local welded 3D positions, real signed face-to-face angles and connected surface components. UV splits, rendering-normal splits, coplanar diagonals and open or ambiguous edges are not creases.
             - Fixed a GPU data-channel bug: the edge field stores a concave angle in alpha, not texture coverage. Angle fields are now sampled at the same valid 3D surface/triangle as the other mesh maps, never alpha-padded.
             - Exact UV raster coverage overrides conservative fallback samples; actual geometric normals and object-space ray directions drive AO. Curvature uses welded geometry rather than imported shading normals.

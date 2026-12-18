@@ -10,6 +10,7 @@ import {unsafeSVG} from 'lit/directives/unsafe-svg.js';
 import {live} from 'lit/directives/live.js';
 import box from 'lucide-static/icons/box.svg?raw';
 import hand from 'lucide-static/icons/hand.svg?raw';
+import fill from 'lucide-static/icons/paint-bucket.svg?raw';
 import brush from 'lucide-static/icons/paintbrush.svg?raw';
 import eraser from 'lucide-static/icons/eraser.svg?raw';
 import restore from 'lucide-static/icons/rotate-ccw.svg?raw';
@@ -41,7 +42,7 @@ import grip from 'lucide-static/icons/grip-vertical.svg?raw';
 import panel from 'lucide-static/icons/panels-top-left.svg?raw';
 import check from 'lucide-static/icons/check.svg?raw';
 
-const icons={box,hand,brush,eraser,restore,pipette,frame,open,save,download,upload,layers,plus,copy,trash,down,right,eye,eyeOff,upArrow,downArrow,mask,grid,unwrap,undo,redo,settings,x,image,grip,panel,check};
+const icons={box,hand,brush,fill,eraser,restore,pipette,frame,open,save,download,upload,layers,plus,copy,trash,down,right,eye,eyeOff,upArrow,downArrow,mask,grid,unwrap,undo,redo,settings,x,image,grip,panel,check};
 class PeentIcon extends LitElement {
  static properties={name:{type:String}};
  createRenderRoot(){return this;}

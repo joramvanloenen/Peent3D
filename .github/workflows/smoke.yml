@@ -29,6 +29,9 @@ jobs:
       - name: Read back cavity and angle maps on UV-seam fixtures
         run: npm run test:geometry-ui
         timeout-minutes: 10
+      - name: Verify triangle, polygon, mesh and UV chunk fills
+        run: npm run test:fill-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12

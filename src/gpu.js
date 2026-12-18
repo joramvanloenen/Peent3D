@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {isModifier} from './mask-types.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {runBakeAnalysis,expandBakeMesh} from './worker-client.js';
+import {runBakeAnalysis,expandBakeMesh,prepareFillTopology} from './worker-client.js';
 import {attachAttributes,unpackAtlas} from './mesh-jobs.js';
 import seamStitchFrag from './shaders/seam-stitch.frag.glsl?raw';
 import maskBlendFrag from './shaders/mask-blend.frag.glsl?raw';
@@ -13,6 +13,8 @@ import quadVert from './shaders/quad.vert.glsl?raw';
 import rayFrag from './shaders/ray.frag.glsl?raw';
 import layerFrag from './shaders/layer.frag.glsl?raw';
 import smartFrag from './shaders/smart.frag.glsl?raw';
+import {floatAtlas} from './atlas.js';
+import regionFillFrag from './shaders/region-fill.frag.glsl?raw';
 import brushFrag from './shaders/brush.frag.glsl?raw';
 import maskPaintFrag from './shaders/mask-paint.frag.glsl?raw';
 import {buildUVPicker} from './uv-picking.js';
@@ -150,6 +152,8 @@ export class PeentGPU {
     this.uvLayoutMesh=null;
     for(const g of oldGeometries)g?.dispose();
     this.uvMesh=null;this.bakeGeometry=null;
+    this.fillAtlas?.dispose();this.fillAtlas=null;this.fillRegions=null;
+    this.regionFillMaterial?.dispose();this.regionFillMaterial=null;
     this.bvh?.dispose();
     this.features?.dispose();this.runoff?.dispose();this.uvSeams?.dispose();
     // Loading a mesh must not spend seconds building baking-only atlases.
@@ -910,7 +914,7 @@ export class PeentGPU {
     this.raycaster.setFromCamera(coords,this.camera);
     const hit=this.raycaster.intersectObject(this.mesh,false)[0];
     if(!hit)return null;
-    return {point:hit.point.clone(),normal:hit.face.normal.clone(),uv:hit.uv?.clone()};
+    return {point:hit.point.clone(),normal:hit.face.normal.clone(),uv:hit.uv?.clone(),triangle:hit.faceIndex};
   }
   sampleBaseColor(uv){
     const rt=this.composites.at(-1)?.baseColor;
@@ -1034,6 +1038,54 @@ export class PeentGPU {
     const u=(nx/this.viewQuad.scale.x+1)*.5;
     const v=(ny/this.viewQuad.scale.y+1)*.5;
     return this.uvPicker.pick(u,v);
+  }
+  async prepareFillRegions(onProgress){
+    if(this.fillRegions)return;
+    this.fillRegions=await prepareFillTopology(this.bakeGeometry,onProgress);
+    // Rebuild an existing polygon-only atlas once the full topology is known.
+    this.fillAtlas?.dispose();this.fillAtlas=null;
+  }
+  _fillAtlas(){
+    if(!this.fillAtlas){
+      const count=this.model.triangleCount,polygons=this.model.polygonIds,groups=this.fillRegions;
+      const atlas=floatAtlas(count,this.renderer.capabilities.maxTextureSize);
+      const data=atlas.texture.image.data;
+      for(let t=0;t<count;t++){
+        const i=t*4;
+        data[i]=polygons?.[t]??t;data[i+1]=groups?.mesh[t]??t;data[i+2]=groups?.uv[t]??t;
+      }
+      this.fillAtlas=atlas;
+    }
+    return this.fillAtlas;
+  }
+  fillRegion(layer,triangle,mode,value=1,maskId=null){
+    if(!this.maps.triangleIndex||!Number.isInteger(triangle)||triangle<0||triangle>=this.model.triangleCount)return false;
+    const modes=['triangle','polygon','mesh','uv'];
+    let kind=modes.indexOf(mode);
+    if(kind<0)return false;
+    if(kind===1&&!this.model.polygonIds)kind=0;
+    if(kind>=2&&!this.fillRegions)throw Error('Fill regions have not been prepared');
+    const atlas=kind?this._fillAtlas():null;
+    const selected=kind===1?this.model.polygonIds[triangle]:kind===2?this.fillRegions.mesh[triangle]:kind===3?this.fillRegions.uv[triangle]:triangle;
+    this.beginPaintStroke(layer,maskId);
+    const map=maskId?this.effectPaintMasks:this.paintMasks,id=maskId||layer.id;
+    const source=maskId?this._effectPaintMask(maskId):this._mask(layer);
+    if(!this.brushScratch||this.brushScratch.width!==this.size){
+      this.brushScratch?.dispose();this.brushScratch=target(this.size,THREE.UnsignedByteType);
+    }
+    if(!this.regionFillMaterial)this.regionFillMaterial=shader(quadVert,regionFillFrag,{
+      uPrevious:U(null),uTriangleIndex:U(null),uRegions:U(null),
+      uMode:U(0),uSelected:U(0),uValue:U(1)
+    });
+    const u=this.regionFillMaterial.uniforms;
+    u.uPrevious.value=source.texture;u.uTriangleIndex.value=this.maps.triangleIndex.texture;
+    u.uRegions.value=atlas?.texture||this.maps.triangleIndex.texture;
+    u.uMode.value=kind;u.uSelected.value=selected;u.uValue.value=Math.max(0,Math.min(1,value));
+    this._draw(this.regionFillMaterial,this.brushScratch);
+    map.set(id,this.brushScratch);this.brushScratch=source;
+    if(maskId)this.dirtyPaintEffects.add(maskId);
+    this.markDirty(Math.max(0,this.layers.indexOf(layer)),{smart:!!maskId,maskId,effectChanged:false});
+    return true;
   }
   paint(layer,hit,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
     this.paintDabs(layer,[hit],erase,radius,hardness,strength,options);

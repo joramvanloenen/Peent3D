@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // Import only positions, authored normals/UVs and triangle indices.  Baking
 // attributes belong to a different geometry, created in a worker on demand.
-export function makeCompactModel({positions,normals=null,uvs=null,indices=null,parts,name}){
+export function makeCompactModel({positions,normals=null,uvs=null,indices=null,parts,name,polygonIds=null}){
   const count=positions.length/3,triangleCount=(indices?.length??count)/3;
   if(!count||!triangleCount||!Number.isInteger(triangleCount))throw Error('The file does not contain any triangle meshes.');
   let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
@@ -36,7 +36,7 @@ export function makeCompactModel({positions,normals=null,uvs=null,indices=null,p
     new THREE.Vector3((minX-cx)*scale,(minY-cy)*scale,(minZ-cz)*scale),
     new THREE.Vector3((maxX-cx)*scale,(maxY-cy)*scale,(maxZ-cz)*scale));
   g.boundingSphere=new THREE.Sphere(new THREE.Vector3(),Math.sqrt(radius2));
-  return {geometry:g,name,triangleCount,meshCount:parts.length,parts,compact:true,
+  return {geometry:g,name,triangleCount,meshCount:parts.length,parts,compact:true,polygonIds,
     missingUVs:parts.some(p=>!p.hasUV),analysisReady:false,edgeStats:null,uvOverlap:null,signedCurvatureStats:null};
 }
 
