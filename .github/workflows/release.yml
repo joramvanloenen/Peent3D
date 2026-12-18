@@ -26,7 +26,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright-core install chromium
-      - name: Validate GPU shaders and painting workflow
+      - name: Validate completed GPU bake and painting workflow
         run: npm run test:ui
         timeout-minutes: 10
       - name: Verify Auto UV, organic noise, Levels and stack deletion
@@ -57,7 +57,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.8.1-preview
-          target_commitish: main
+          target_commitish: ${{ github.sha }}
           name: Peent3D v0.8.1 — 3D geometry-only edge and cavity baking
           prerelease: true
           body: |

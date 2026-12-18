@@ -1,3 +1,4 @@
+const {waitForSuccessfulBake}=require('./wait-for-bake.cjs');
 const { chromium } = require('playwright-core');
 const {spawn}=require('node:child_process');
 const assert = require('node:assert/strict');
@@ -24,11 +25,7 @@ const path = require('node:path');
     const gpuInfo=await page.locator('#gpu-info').innerText();
     assert.match(gpuInfo,/GPU/);
     await page.locator('#layer-list .layer').first().waitFor({timeout:15000});
-    await page.waitForFunction(()=>{
-      const s=document.getElementById('status')?.textContent||'';
-      return /baked|Bake error|initialization failed/i.test(s);
-    },null,{timeout:180000});
-    const status=await page.locator('#status').innerText();
+    const status=await waitForSuccessfulBake(page);
     assert.match(await page.locator('#mesh-info').innerText(),/Default cube/i);
     assert.equal(await page.evaluate(()=>document.querySelector('#resolution option[value="2048"]').defaultSelected),true,
       '2048 px must be the actual default for production meshes');
@@ -359,7 +356,6 @@ const path = require('node:path');
     });
     assert.ok(!scroll.scrollable||scroll.top>0,'Inspector must scroll when its contextual controls overflow');
     await page.screenshot({path:path.join(__dirname,'smoke.png'),timeout:20000});
-    assert.match(status,/baked/i,'Baking did not succeed: '+status);
     assert.ok((await page.locator('#layer-list .layer').count())>=4);
     await page.locator('#context-material').click();
     await page.locator('#tool-sample').click();

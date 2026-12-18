@@ -1,3 +1,4 @@
+const {waitForSuccessfulBake}=require('./wait-for-bake.cjs');
 const {chromium}=require('playwright-core');
 const assert=require('node:assert/strict');
 const path=require('node:path');
@@ -16,7 +17,7 @@ const {spawn}=require('node:child_process');
     page.on('pageerror',e=>errors.push(e.message));
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
     await page.goto('http://127.0.0.1:4174/?smoke=1');
-    await page.waitForFunction(()=>document.getElementById('status')?.textContent.startsWith('Mesh maps baked'),null,{timeout:180000});
+    await waitForSuccessfulBake(page);
     const n=450,lines=['o dense-grid'];
     for(let y=0;y<=n;y++)for(let x=0;x<=n;x++)lines.push('v '+x+' 0 '+y,'vt '+x/n+' '+y/n);
     for(let y=0;y<n;y++)for(let x=0;x<n;x++){
@@ -38,7 +39,7 @@ const {spawn}=require('node:child_process');
     await page.locator('#resolution').selectOption('256');
     await page.locator('#samples').selectOption('8');
     await page.locator('#btn-bake').click();
-    await page.waitForFunction(()=>document.getElementById('operation-progress').hidden&&/Mesh maps baked|Bake error/.test(document.getElementById('status').textContent),null,{timeout:420000});
+    await waitForSuccessfulBake(page,{timeout:420000});
     assert.match(await page.locator('#status').innerText(),/^Mesh maps baked/);
     assert.match(await page.locator('#mesh-info').innerText(),/405,000 tris/);
     assert.ok(workerCount>=5,'All five full-resolution analyses use workers');

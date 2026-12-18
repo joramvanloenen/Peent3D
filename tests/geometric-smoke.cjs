@@ -1,3 +1,4 @@
+const {waitForSuccessfulBake}=require('./wait-for-bake.cjs');
 const {chromium}=require('playwright-core');
 const {spawn}=require('node:child_process');
 const assert=require('node:assert/strict');
@@ -12,7 +13,7 @@ const path=require('node:path');
   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
   await page.goto('http://127.0.0.1:4176/?smoke=1');
   const waitStatus=async pattern=>page.waitForFunction(p=>new RegExp(p,'i').test(document.getElementById('status')?.textContent||''),pattern,{timeout:180000});
-  await waitStatus('Mesh maps baked');
+  await waitForSuccessfulBake(page);
   async function importAndBake(height,split=true){
    const obj=['o Hinge','v 0 0 0','v 1 0 0','v 0 1 0',height?'v 0 0 '+height:'v 0 -1 0',
    'vt .05 .1','vt .45 .1','vt .05 .45',
@@ -21,7 +22,7 @@ const path=require('node:path');
    await page.locator('#mesh-file').setInputFiles({name:'hinge.obj',mimeType:'text/plain',buffer:Buffer.from(obj)});
    await page.locator('#uv-unwrap-dialog').waitFor({state:'visible',timeout:30000});
    await page.locator('#uv-keep').click();await waitStatus('Mesh imported');
-   await page.locator('#btn-mesh-maps').click();await page.locator('#btn-bake').click();await waitStatus('Mesh maps baked');
+   await page.locator('#btn-mesh-maps').click();await page.locator('#btn-bake').click();await waitForSuccessfulBake(page);
   }
   const read=(name,u,v,threshold=null)=>page.evaluate(([map,x,y,t])=>window.__peentReadBakedPixel(map,x,y,t),[name,u,v,threshold]);
   const near=[[.25,.105],[.75,.555]];

@@ -351,7 +351,7 @@ export class PeentGPU {
       for(const [i,name] of ['edgeAngles','cavity'].entries()){
         this.maps[name]=target(this.size,THREE.UnsignedByteType);
         preview.uniforms.uMode.value=i;this._draw(preview,this.maps[name]);
-        await this.waitForGPU();onProgress('Baked '+name,(MESH_MAPS.length+2+i)/steps);
+        await this.waitForGPU();onProgress('Rasterized '+name,(MESH_MAPS.length+2+i)/steps);
       }
     }finally{preview.dispose();}
   }
