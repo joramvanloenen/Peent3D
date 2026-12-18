@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {buildBVH,prepareBakeGeometry} from './geometry.js';
-import {buildEdgeNeighborhood} from './edge.js';
-import {buildRunoffAtlas} from './runoff.js';
-import {buildUVSeamAtlas} from './seams.js';
+import {runBakeAnalysis} from './worker-client.js';
+import {attachAttributes,unpackAtlas} from './mesh-jobs.js';
 import seamStitchFrag from './shaders/seam-stitch.frag.glsl?raw';
 import maskBlendFrag from './shaders/mask-blend.frag.glsl?raw';
 import uvVert from './shaders/uv.vert.glsl?raw';
@@ -106,6 +104,11 @@ export class PeentGPU {
   _animate(){
     if(!this._running)return;
     requestAnimationFrame(()=>this._animate());
+    // Avoid competing viewport draws/backpressure while submitting bake batches.
+    if(this.baking)return;
+    this._renderView();
+  }
+  _renderView(){
     this.controls.update();
     this.renderer.setRenderTarget(null);
     if(this.view==='uv'){
@@ -241,7 +244,32 @@ export class PeentGPU {
     source.dispose();
     return current;
   }
-  _bakeRaster(){
+  // Wait for submitted GPU work without blocking the browser's main thread
+  // (never use gl.finish/readPixels to synchronize bake progress).
+  async waitForGPU(){
+    const gl=this.renderer.getContext();
+    if(gl.isContextLost())throw Error('GPU context lost');
+    const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+    if(!sync)throw Error('Could not create GPU completion fence');
+    gl.flush();
+    const started=performance.now();
+    try{
+      while(true){
+        const result=gl.clientWaitSync(sync,0,0);
+        if(result===gl.ALREADY_SIGNALED||result===gl.CONDITION_SATISFIED)return;
+        if(result===gl.WAIT_FAILED||gl.isContextLost())throw Error('GPU bake interrupted');
+        if(performance.now()-started>120000)throw Error('GPU batch timed out. Try lower resolution or fewer ray samples.');
+        await new Promise(resolve=>setTimeout(resolve,8));
+      }
+    }finally{gl.deleteSync(sync);}
+  }
+  async presentGeometry(){
+    // Force the first geometry upload while the import status is still shown.
+    this.baking=true;
+    try{this._renderView();await this.waitForGPU();}
+    finally{this.baking=false;}
+  }
+  async _bakeRaster(onProgress){
     const bounds=this.model.geometry.boundingBox;
     const size=bounds.getSize(new THREE.Vector3());
     this.uvBakeMaterial=shader(uvVert,uvFrag,{
@@ -261,10 +289,15 @@ export class PeentGPU {
       // This ensures nearest and bilinear lookups near UV corners don't
       // sample clear-black gutter values as if they were geometry.
       if(name!=='opacity')this.maps[name]=this._padBakeMap(this.maps[name],3);
+      await this.waitForGPU();
+      onProgress('Rasterized '+name+' · '+(i+1)+'/'+MESH_MAPS.length,(i+1)/MESH_MAPS.length);
+      await new Promise(resolve=>setTimeout(resolve,0));
     }
     this.maps.edges=this._edgeMap(0,false);
+    await this.waitForGPU();
+    onProgress('Rasterized feature edges · '+MESH_MAPS.length+'/'+MESH_MAPS.length,1);
   }
-  _bakeRays(){
+  async _bakeRays(onProgress){
     const nodes=this.bvh.nodes,triangles=this.bvh.triangles;
     const mat=shader(quadVert,rayFrag,{
       uPosition:U(this.maps.position.texture),uNormal:U(this.maps.worldNormal.texture),
@@ -275,66 +308,110 @@ export class PeentGPU {
     // Ray maps are intentionally half-resolution; smooth sampling reconstructs masks.
     // AO is the most expensive stage, so this reduces ray counts approximately 4x.
     const raySize=Math.max(128,Math.floor(this.size/2));
-    for(let i=0;i<3;i++){
-      const name=['ao','bentNormal','thickness'][i];
-      this.maps[name]=target(raySize);
-      this.maps[name].texture.minFilter=THREE.LinearFilter;
-      this.maps[name].texture.magFilter=THREE.LinearFilter;
-      mat.uniforms.uMode.value=i;
-      this._draw(mat,this.maps[name]);
-      this.maps[name]=this._padBakeMap(this.maps[name],4);
-      this.maps[name].texture.minFilter=THREE.LinearFilter;
-      this.maps[name].texture.magFilter=THREE.LinearFilter;
-    }
-    mat.dispose();
-    // Stitch AO in its OWN baked source texture. Repairing only the final
-    // smart mask cannot recover missing/black AO samples at UV boundaries.
+    // A tile has the same full-map viewport/UV coordinates as the old single
+    // draw; scissoring bounds GPU work without changing ray seeds or samples.
+    // Wait after each tile so the GPU queue can't starve the UI compositor.
+    const tile=this.sampleCount>=32?128:256;
+    const axisTiles=Math.ceil(raySize/tile),tiles=axisTiles*axisTiles;
+    const count=3*(tiles+1)+1;let completed=0;
+    try{
+      for(let i=0;i<3;i++){
+        const name=['ao','bentNormal','thickness'][i];
+        onProgress('Ray tracing '+name+'…',completed/count);
+        this.maps[name]=target(raySize);
+        const rt=this.maps[name];
+        mat.uniforms.uMode.value=i;
+        let tileIndex=0;
+        for(let y=0;y<raySize;y+=tile)for(let x=0;x<raySize;x+=tile){
+          rt.scissor.set(x,y,Math.min(tile,raySize-x),Math.min(tile,raySize-y));
+          rt.scissorTest=true;
+          try{this._draw(mat,rt);}
+          finally{rt.scissorTest=false;rt.scissor.set(0,0,raySize,raySize);}
+          await this.waitForGPU();
+          completed++;tileIndex++;
+          onProgress('Ray tracing '+name+' · '+tileIndex+'/'+tiles+' tiles',completed/count);
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        this.maps[name]=this._padBakeMap(this.maps[name],4);
+        this.maps[name].texture.minFilter=THREE.LinearFilter;
+        this.maps[name].texture.magFilter=THREE.LinearFilter;
+        await this.waitForGPU();
+        onProgress('Padded '+name,++completed/count);
+      }
+    }finally{mat.dispose();}
+    // Stitch AO in its OWN baked source texture, before smart-mask evaluation.
     if(this.seamFixEnabled && this.uvSeams?.stats.directionalLinks)
       this._stitchScalarMap(this.maps.ao,this.maps.ao.width);
+    await this.waitForGPU();
+    onProgress('Ray maps ready',1);
   }
   async bake(onProgress=()=>{}){
     if(!this.model)throw Error('Load a mesh first');
-    // Build analysis data only when the user explicitly bakes mesh maps.
-    // Yield between major stages so the progress label can actually render.
-    if(!this.model.analysisReady){
-      onProgress('Analyzing mesh curvature and topology…');
-      await new Promise(requestAnimationFrame);
-      prepareBakeGeometry(this.model);
-    }
-    if(!this.features){
-      onProgress('Building feature-edge atlas…');
-      await new Promise(requestAnimationFrame);
-      this.features=buildEdgeNeighborhood(this.model.geometry);
-    }
-    if(!this.runoff){
-      onProgress('Building gravity-flow atlas…');
-      await new Promise(requestAnimationFrame);
-      this.runoff=buildRunoffAtlas(this.model.geometry);
-    }
-    if(!this.uvSeams){
-      onProgress('Building UV seam atlas…');
-      await new Promise(requestAnimationFrame);
-      this.uvSeams=buildUVSeamAtlas(this.model.geometry);
-    }
-    if(!this.bvh){
-      onProgress('Building ray-tracing acceleration structure…');
-      await new Promise(requestAnimationFrame);
-      this.bvh=buildBVH(this.model.geometry);
-    }
-    disposeTargets(this.maps);this.maps={};
-    for(const rt of this.edgeMaps.values())rt.dispose();this.edgeMaps.clear();
-    this.uvBakeMaterial?.dispose();this.uvBakeMaterial=null;
-    onProgress('Rasterizing UV geometry');
-    await new Promise(requestAnimationFrame);
-    this._bakeRaster();
-    onProgress('Ray tracing ambient occlusion, bent normals and thickness');
-    await new Promise(requestAnimationFrame);
-    this._bakeRays();
-    onProgress('Building material layers');
-    this.dirtyFrom=0;this.dirtyChannels=new Set(CHANNELS);
-    this.dirtySmart.clear();
-    this._resetMasksForResolution();
-    this.compose();
+    if(this.baking)throw Error('A GPU bake is already running');
+    this.baking=true;
+    let gpuStarted=false;
+    try{
+      const needed=[];
+      if(!this.model.analysisReady)needed.push('analysis');
+      for(const key of ['features','runoff','uvSeams','bvh'])if(!this[key])needed.push(key);
+      // CPU analyses are independent and run in a bounded worker pool. Only
+      // complete transferable attributes/atlas buffers cross back to the UI.
+      const results=await runBakeAnalysis(this.model,needed,(message,fraction)=>onProgress(message,.05+.5*fraction));
+      for(const key of ['features','runoff','uvSeams','bvh']){
+        if(!results[key])continue;
+        const atlases=key==='bvh'?[results.bvh.nodes,results.bvh.triangles]:[results[key]];
+        for(const atlas of atlases){
+          const limit=this.renderer.capabilities.maxTextureSize;
+          if(atlas.width>limit||atlas.height>limit)
+            throw Error(key+' atlas exceeds GPU texture size; reduce mesh triangle count');
+        }
+      }
+      if(results.analysis){
+        const {attributes,...stats}=results.analysis;
+        attachAttributes(this.model.geometry,attributes);
+        Object.assign(this.model,stats,{analysisReady:true});
+      }
+      for(const key of ['features','runoff','uvSeams'])if(results[key])this[key]=unpackAtlas(results[key]);
+      if(results.bvh){
+        const {nodes,triangles,...stats}=results.bvh;
+        this.bvh={nodes:unpackAtlas(nodes),triangles:unpackAtlas(triangles),...stats,
+          dispose(){this.nodes.dispose();this.triangles.dispose();}};
+      }
+      onProgress('GPU · Preparing UV geometry maps',.55);
+      await new Promise(resolve=>setTimeout(resolve,0));
+      gpuStarted=true;
+      disposeTargets(this.maps);this.maps={};
+      for(const rt of this.edgeMaps.values())rt.dispose();this.edgeMaps.clear();
+      this.uvBakeMaterial?.dispose();this.uvBakeMaterial=null;
+      await this._bakeRaster((message,fraction)=>onProgress('GPU · '+message,.55+.15*fraction));
+      await this._bakeRays((message,fraction)=>onProgress('GPU · '+message,.70+.22*fraction));
+      onProgress('GPU · Building material layers',.92);
+      this.dirtyFrom=0;this.dirtyChannels=new Set(CHANNELS);
+      this.dirtySmart.clear();
+      this._resetMasksForResolution();
+      // Share the ordinary composition implementation, but yield between
+      // complete layers/final padding passes when baking.
+      const steps=this.layers.reduce((count,layer)=>count+Math.max(1,(layer.masks||[layer]).filter(e=>e.enabled!==false).length)+6,6);
+      let done=0;
+      for(const stage of this._composeSteps()){
+        await this.waitForGPU();
+        onProgress('GPU · '+stage,.92+.07*Math.min(1,++done/steps));
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      await this.waitForGPU();
+      onProgress('Mesh maps ready',1);
+    }catch(error){
+      if(gpuStarted){
+        disposeTargets(this.maps);this.maps={};
+        for(const rt of this.edgeMaps.values())rt.dispose();this.edgeMaps.clear();
+        // Never let paint/composition consume a partially generated map set.
+        this._resetMasksForResolution();
+        disposeTargets(this.padded);this.padded={};
+        this.normalResult?.dispose();this.normalResult=null;
+        this._updateMaterial();
+      }
+      throw error;
+    }finally{this.baking=false;}
   }
   _mask(layer){
     if(this.paintMasks.has(layer.id))return this.paintMasks.get(layer.id);
@@ -473,7 +550,7 @@ export class PeentGPU {
   _stitchSmartMask(out,width){
     this._stitchScalarMap(out,width);
   }
-  _renderSmartMask(layer,bounds){
+  *_renderSmartMask(layer,bounds){
     // Backward-compatible fallback for projects predating stacked effects.
     const effects=layer.masks||[layer];
     let out=this.smartMasks.get(layer.id);
@@ -500,6 +577,7 @@ export class PeentGPU {
       u.uPrevious.value=this.whiteTexture;u.uEffect.value=this.whiteTexture;
       u.uMode.value=0;u.uOpacity.value=1;
       this._draw(this.maskBlendMaterial,out);
+      yield 'Initialized mask';
     }
     for(let i=0;i<enabled.length;i++){
       const effect=enabled[i];
@@ -513,11 +591,15 @@ export class PeentGPU {
       const dst=i%2===(enabled.length-1)%2?out:this.maskScratch;
       this._draw(this.maskBlendMaterial,dst);
       previous=dst.texture;
+      yield 'Generated mask '+(i+1)+'/'+enabled.length+' for '+layer.name;
     }
     // Bilinear sampling during the seam pass reconstructs both island sides
     // smoothly, without a nearest-neighbor step at the physical border.
     out.texture.magFilter=THREE.LinearFilter;out.texture.minFilter=THREE.LinearFilter;
-    if(enabled.some(effect=>effect.mask!==0))this._stitchSmartMask(out,width);
+    if(enabled.some(effect=>effect.mask!==0)){
+      this._stitchSmartMask(out,width);
+      yield 'Stitched mask seams';
+    }
     this.dirtySmart.delete(layer.id);
     return out;
   }
@@ -535,6 +617,9 @@ export class PeentGPU {
     }
   }
   compose(layers=this.layers,interactive=false){
+    for(const _ of this._composeSteps(layers,interactive)){} // interactive path stays synchronous
+  }
+  *_composeSteps(layers=this.layers,interactive=false){
     this.layers=layers;
     this.interactive=interactive;
     if(!this.maps.position)return;
@@ -574,7 +659,7 @@ export class PeentGPU {
       if(!this.composites[i])this.composites[i]={};
       // Evaluate expensive geometry, weathering and scratch generator ONCE per layer.
       // Four PBR channels reuse this cached GPU smart mask.
-      const smart=this._renderSmartMask(layer,geometryBounds);
+      const smart=yield* this._renderSmartMask(layer,geometryBounds);
       live.uSmartMask.value=smart.texture;
       for(let channel=0;channel<CHANNELS.length;channel++){
         const name=CHANNELS[channel];
@@ -585,6 +670,7 @@ export class PeentGPU {
           // Hidden layers still get a cache copy, so later dependencies remain stable.
           const copy=shader(quadVert,copyFrag,{uTexture:U(previous),uMode:U(0)});
           this._draw(copy,this.composites[i][name]);copy.dispose();
+          yield 'Copied '+name+' for layer '+(i+1);
           continue;
         }
         live.uPrevious.value=previous;
@@ -605,7 +691,9 @@ export class PeentGPU {
         live.uSeed.value=layer.seed;
         live.uStrength.value=layer.variation;
         this._draw(mat,this.composites[i][name]);
+        yield 'Composited '+name+' for layer '+(i+1);
       }
+      yield 'Composited layer '+(i+1)+'/'+layers.length;
     }
     for(let i=layers.length;i<this.composites.length;i++)disposeTargets(this.composites[i]);
     this.composites.length=layers.length;
@@ -629,9 +717,15 @@ export class PeentGPU {
     this.dirtyFrom=layers.length;
     this.dirtyChannels.clear();
     this._padFinal('height',this.composites.at(-1)?.height);
+    yield 'Padded height';
     this._bakeNormalFromHeight();
-    for(const name of ['baseColor','roughness','metalness'])this._padFinal(name,this.composites.at(-1)?.[name]);
+    yield 'Generated normal map';
+    for(const name of ['baseColor','roughness','metalness']){
+      this._padFinal(name,this.composites.at(-1)?.[name]);
+      yield 'Padded '+name;
+    }
     this._padFinal('normal',this.normalResult);
+    yield 'Padded normal map';
     this._updateMaterial();
   }
   _padFinal(name,source){

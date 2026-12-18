@@ -33,7 +33,7 @@
      <div class="view-tabs"><button id="tab-3d" class="selected">3D view</button><button id="tab-uv">UV / Map view</button></div>
      <div class="view-controls"><label>Preview <select id="channel-view"><option value="material">Material</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Curvature (legacy)</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
     </div>
-    <div id="viewport" class="viewport"><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div><div id="loading" class="loading hidden">Processing mesh…</div></div>
+    <div id="viewport" class="viewport"><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div></div>
     <div class="stage-footer"><span id="mesh-info">Default cube</span><span id="gpu-info">GPU initialization…</span><span id="status">Ready</span></div>
    </section>
    <aside class="inspector">
@@ -66,6 +66,13 @@
      <div class="mesh-bake-actions"><button id="mesh-bake-cancel">Close</button><button id="btn-bake" class="primary">✧ &nbsp;Rebake mesh maps</button></div>
     </section>
    </div>
+   <section id="operation-progress" class="operation-progress" aria-label="Background operation" hidden>
+    <div class="operation-heading"><strong data-operation-title></strong><time data-operation-elapsed>0:00</time></div>
+    <div data-operation-detail class="operation-detail" role="status"></div>
+    <div class="operation-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100">
+     <div data-operation-fill class="operation-fill"></div><div class="operation-activity" aria-hidden="true"></div>
+    </div>
+   </section>
    <input type="file" id="mesh-file" hidden accept=".obj,.glb,.gltf" />
   <input type="file" id="project-file" hidden accept=".peent,.json" />
  </div>

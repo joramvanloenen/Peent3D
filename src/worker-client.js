@@ -1,0 +1,64 @@
+// Inline Vite workers work in the packaged Electron file:// application too,
+// without weakening the application CSP or sharing the live renderer context.
+import MeshWorker from './mesh-worker.js?worker&inline';
+import {BAKE_TASKS,packGeometry,unpackModel,transferBuffers,workerLimit} from './mesh-jobs.js';
+
+export function runMeshJob(task,payload,{onProgress=()=>{},signal}={}){
+  return new Promise((resolve,reject)=>{
+    if(signal?.aborted){reject(Error('Mesh operation aborted'));return;}
+    const worker=new MeshWorker();
+    let settled=false;
+    const finish=(error,result)=>{
+      if(settled)return;
+      settled=true;worker.terminate();
+      signal?.removeEventListener('abort',abort);
+      if(error)reject(error);else resolve(result);
+    };
+    const abort=()=>finish(Error('Mesh operation aborted'));
+    signal?.addEventListener('abort',abort,{once:true});
+    worker.onmessage=({data})=>{
+      if(data.type==='progress')onProgress(data.message);
+      else if(data.type==='result')finish(null,data.result);
+      else if(data.type==='error')finish(Error(data.message));
+    };
+    worker.onerror=e=>finish(Error(e.message||'Mesh worker failed'));
+    worker.onmessageerror=()=>finish(Error('Could not receive mesh worker result'));
+    try{worker.postMessage({task,payload},transferBuffers(payload));}
+    catch(error){finish(error);}
+  });
+}
+export async function importMesh(file,onProgress){
+  return unpackModel(await runMeshJob('import',{file},{onProgress}));
+}
+export async function importProject(file,onProgress){
+  const data=await runMeshJob('project',{file},{onProgress});
+  return {model:unpackModel(data.model),project:data.project};
+}
+export async function runBakeAnalysis(model,needed,onProgress=()=>{}){
+  const queue=BAKE_TASKS.filter(job=>needed.includes(job.id));
+  const total=queue.length;
+  if(!total)return {};
+  const maxWorkers=Math.min(total,workerLimit(model.triangleCount,navigator.hardwareConcurrency,navigator.deviceMemory));
+  const controller=new AbortController(),active=new Map(),results={};
+  let next=0,done=0,firstError;
+  const report=()=>onProgress('CPU '+done+'/'+total+' · '+([...active.values()].join(' / ')||'Mesh analysis ready'),done/total);
+  async function run(){
+    while(!controller.signal.aborted&&next<total){
+      const job=queue[next++];
+      active.set(job.id,job.label);report();
+      try{
+        // Only copy attributes needed by this job, one job at a time; the
+        // live geometry is never transferred/detached from the viewport.
+        const geometry=packGeometry(model.geometry,job.attributes,true);
+        results[job.id]=await runMeshJob(job.id,{geometry,missingUVs:model.missingUVs},{signal:controller.signal});
+        done++;
+      }catch(error){
+        if(!firstError)firstError=error;
+        controller.abort();
+      }finally{active.delete(job.id);report();}
+    }
+  }
+  await Promise.all(Array.from({length:maxWorkers},run));
+  if(firstError)throw firstError;
+  return results;
+}

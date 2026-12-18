@@ -34,7 +34,19 @@ button.primary:hover{background:var(--accent2)}button.secondary{background:#4534
 .viewport canvas{display:block;width:100%;height:100%}
 .drop-hint{position:absolute;z-index:2;pointer-events:none;left:50%;top:35px;transform:translateX(-50%);background:#242424ed;border:1px solid #765137;color:#f0cbb0;border-radius:7px;padding:12px 18px;opacity:0;transition:opacity .25s}
 .viewport.dragging .drop-hint{opacity:1}
-.loading{position:absolute;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);background:#252525ed;border:1px solid #b77443;border-radius:8px;padding:22px}
+.operation-progress{position:fixed;z-index:10001;left:50%;bottom:46px;transform:translateX(-50%);
+ width:min(600px,calc(100vw - 42px));padding:15px 19px 17px;background:#282828;border:1px solid #9a6037;
+ border-radius:8px;box-shadow:0 12px 40px #0009;pointer-events:none}
+.operation-progress[hidden]{display:none}
+.operation-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#f5e8dc;font-size:13px}
+.operation-heading time{font-variant-numeric:tabular-nums;color:#c9bfb7;font-size:12px}
+.operation-detail{color:#c6c1bc;font-size:12px;margin:6px 0 11px;min-height:16px;overflow-wrap:anywhere}
+.operation-track{height:8px;background:#151515;position:relative;overflow:hidden;border-radius:4px;isolation:isolate}
+.operation-fill{position:absolute;inset:0;background:#bc6e35;transform:scaleX(0);transform-origin:left;transition:transform .18s ease-out}
+.operation-activity{position:absolute;inset:0;width:28%;border-radius:4px;background:linear-gradient(90deg,transparent,#ffc18a,transparent);
+ animation:operation-sweep 1.7s linear infinite;will-change:transform;pointer-events:none}
+@keyframes operation-sweep{from{transform:translateX(-80%)}to{transform:translateX(340%)}}
+@media(prefers-reduced-motion:reduce){.operation-activity{animation:none;transform:none}.operation-fill{transition:none}}
 .hidden{display:none}
 .stage-footer{height:30px;min-height:30px;display:flex;align-items:center;gap:18px;color:#aaaaaa;padding:0 11px;background:#282828;border-top:1px solid var(--line);font-size:11px}
 .stage-footer #status{margin-left:auto;color:var(--accent)}

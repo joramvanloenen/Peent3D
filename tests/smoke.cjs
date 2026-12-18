@@ -304,6 +304,34 @@ const path = require('node:path');
     await page.screenshot({path:path.join(__dirname,'smoke.png'),timeout:20000});
     assert.match(status,/baked/i,'Baking did not succeed: '+status);
     assert.ok((await page.locator('#layer-list .layer').count())>=4);
+    // Make sure real import workers and the UI's independent animation loop
+    // are running, not just a label updated before a synchronous parser.
+    let createdWorkers=0;
+    page.on('worker',()=>createdWorkers++);
+    await page.evaluate(()=>{
+      window.importBusyFrames=0;
+      function frame(){
+        if(!document.getElementById('operation-progress').hidden)window.importBusyFrames++;
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    });
+    let obj='o smoke-grid\n';
+    const n=48;
+    for(let y=0;y<=n;y++)for(let x=0;x<=n;x++)obj+='v '+x+' 0 '+y+'\nvt '+x/n+' '+y/n+'\n';
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+      const a=y*(n+1)+x+1,b=a+n+1;
+      obj+='f '+a+'/'+a+' '+b+'/'+b+' '+(b+1)+'/'+(b+1)+' '+(a+1)+'/'+(a+1)+'\n';
+    }
+    await page.locator('#mesh-file').setInputFiles({name:'smoke-grid.obj',mimeType:'text/plain',buffer:Buffer.from(obj)});
+    await page.waitForFunction(()=>document.getElementById('operation-progress').hidden&&
+      /^Mesh imported|^Import failed/.test(document.getElementById('status').textContent),null,{timeout:30000});
+    assert.match(await page.locator('#status').innerText(),/^Mesh imported/);
+    assert.match(await page.locator('#mesh-info').innerText(),/smoke-grid.obj/);
+    assert.ok(createdWorkers>=1,'Import must run in a worker');
+    assert.ok(await page.evaluate(()=>window.importBusyFrames)>=2,'UI animation loop must run during import');
+    assert.equal(await page.locator('#operation-progress').isVisible(),false);
+    assert.equal(await page.locator('.workspace').evaluate(el=>el.inert),false);
     assert.equal(errors.length,0,errors.join('\n'));
     console.log('GPU UI smoke passed:',gpuInfo,status);
   } catch(error) {

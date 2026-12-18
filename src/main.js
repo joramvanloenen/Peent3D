@@ -1,8 +1,10 @@
 import './style.css';
 import * as THREE from 'three';
-import {zipSync,gzipSync,gunzipSync,strToU8,strFromU8} from 'fflate';
+import {zipSync,gzipSync,strToU8} from 'fflate';
 import {PeentGPU} from './gpu.js';
-import {createDemoMesh,loadMesh,prepareScene} from './geometry.js';
+import {createDemoMesh} from './geometry.js';
+import {importMesh,importProject} from './worker-client.js';
+import {createOperationProgress} from './operation-progress.js';
 import {createMaskPresetBrowser,renderPresetThumbnail} from './mask-preset-browser.js';
 import {createMaterialBrowser} from './material-browser.js';
 import {BRUSH_PRESETS,findBrushPreset,spacedDabs,strokePressure} from './brush-presets.js';
@@ -195,6 +197,28 @@ const maskPresetBrowser=createMaskPresetBrowser({
  onStatus:message=>status(message)
 });
 function status(message){$('status').textContent=message;}
+const operation=createOperationProgress($('operation-progress'));
+const operationPanels=[document.querySelector('.topbar'),document.querySelector('.workspace'),$('mesh-bake-dialog')];
+function beginOperation(name,message){
+  busy=true;
+  clearTimeout(settleTimer);
+  if(paintRAF)cancelAnimationFrame(paintRAF);
+  paintRAF=0;paintQueue=[];painting=false;
+  for(const panel of operationPanels)panel.inert=true;
+  operation.begin(name,message);
+  status(message);
+}
+function reportOperation(message,fraction){
+  operation.update(message,fraction);
+  status(message);
+}
+function endOperation(){
+  operation.end();
+  for(const panel of operationPanels)panel.inert=false;
+  busy=false;
+}
+// Give the browser a paint opportunity before geometry upload/shader work.
+const paintOpportunity=()=>new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
 function currentLayer(){return layers.find(l=>l.id===selected);}
 function mark(index=0,field=null,maskId=null,effectChanged=true){
  // Only masks or procedural parameters need smart-generator evaluation.
@@ -672,21 +696,23 @@ $('btn-layer-up').onclick=()=>moveLayer(1);
 $('btn-layer-down').onclick=()=>moveLayer(-1);
 
 const bakeDialog=$('mesh-bake-dialog');
-function closeBakeDialog(){bakeDialog.hidden=true;$('btn-mesh-maps').focus();}
-$('btn-mesh-maps').onclick=()=>{bakeDialog.hidden=false;$('mesh-bake-close').focus();};
+function closeBakeDialog(){if(busy)return;bakeDialog.hidden=true;$('btn-mesh-maps').focus();}
+$('btn-mesh-maps').onclick=()=>{if(busy)return;bakeDialog.hidden=false;$('mesh-bake-close').focus();};
 $('mesh-bake-close').onclick=closeBakeDialog;
 $('mesh-bake-cancel').onclick=closeBakeDialog;
 bakeDialog.addEventListener('click',e=>{if(e.target===bakeDialog)closeBakeDialog();});
 bakeDialog.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){e.preventDefault();closeBakeDialog();}});
 async function bake({closeOnSuccess=false}={}){
   if(busy)return;
-  busy=true;$('btn-bake').disabled=true;
+  beginOperation('Baking mesh maps','Preparing background bake…');$('btn-bake').disabled=true;
+  let success=false;
   try{
+    await paintOpportunity();
     gpu.sampleCount=Number($('samples').value);
     gpu.rayDistance=Number($('ray-distance').value);
     const newSize=Number($('resolution').value);
     if(newSize!==gpu.size)gpu.setResolution(newSize);
-    await gpu.bake(status);
+    await gpu.bake(reportOperation);
     refreshPreview();
     if(gpu.model.uvOverlap>.025){
       $('mesh-info').textContent=gpu.model.name+' · '+gpu.model.triangleCount.toLocaleString()+' tris · '+gpu.model.meshCount+' mesh(es) · UV overlaps '+Math.round(gpu.model.uvOverlap*100)+'%';
@@ -694,9 +720,14 @@ async function bake({closeOnSuccess=false}={}){
     if(gpu.model.missingUVs)status('Baked · triangle-atlas fallback UVs. Author UVs for best results.');
     else status('Mesh maps baked · '+gpu.size+'px');
     $('map-bake-status').textContent='✓ Mesh maps baked at '+gpu.size+'px · '+gpu.sampleCount+' ray samples';
-    if(closeOnSuccess)closeBakeDialog();
-  }catch(error){console.error(error);status('Bake error: '+error.message);}
-  finally{busy=false;$('btn-bake').disabled=false;}
+    success=true;
+  }catch(error){
+    console.error(error);status('Bake error: '+error.message);
+    $('map-bake-status').textContent='Bake failed · '+error.message;
+  }finally{
+    endOperation();$('btn-bake').disabled=false;
+    if(success&&closeOnSuccess)closeBakeDialog();
+  }
 }
 $('btn-bake').onclick=()=>bake({closeOnSuccess:true});
 $('ray-distance').oninput=e=>{$('ray-distance-number').value=Number(e.target.value).toFixed(2);};
@@ -806,21 +837,26 @@ canvas.addEventListener('lostpointercapture',stop);
 
 async function useMesh(file){
   if(busy){status('Finish the current operation before importing another mesh.');return;}
-  busy=true;
-  $('loading').classList.remove('hidden');
-  status('Importing '+file.name+'…');
-  await new Promise(requestAnimationFrame);
+  beginOperation('Importing mesh','Reading '+file.name+'…');
   try{
-    const result=await loadMesh(file);
+    await paintOpportunity();
+    const result=await importMesh(file,message=>reportOperation(message));
+    reportOperation('Installing geometry · '+result.triangleCount.toLocaleString()+' triangles',.75);
+    await paintOpportunity();
     gpu.setGeometry(result);
     $('mesh-info').textContent=result.name+' · '+result.triangleCount.toLocaleString()+' tris · '+result.meshCount+' mesh(es)';
     $('map-bake-status').textContent='Not baked · Open Mesh Maps to bake when ready';
-    refreshPreview();
+    // The newly imported mesh has no baked maps yet; show its geometry.
+    uvTab=false;$('channel-view').value='material';toggleView();
+    reportOperation('Uploading geometry to GPU…',.9);
+    await paintOpportunity();
+    await gpu.presentGeometry();
+    operation.update('Mesh imported',1);
     status('Mesh imported · Ready to view. Use Mesh Maps → Bake to enable painting and smart masks.');
   }catch(error){console.error(error);status('Import failed: '+error.message);}
-  finally{busy=false;$('loading').classList.add('hidden');}
+  finally{endOperation();}
 }
-$('btn-import').onclick=()=>$('mesh-file').click();
+$('btn-import').onclick=()=>{if(!busy)$('mesh-file').click();};
 $('mesh-file').onchange=e=>{if(e.target.files[0])useMesh(e.target.files[0]);e.target.value='';};
 const viewport=$('viewport');
 viewport.addEventListener('dragenter',e=>{e.preventDefault();viewport.classList.add('dragging');});
@@ -877,24 +913,16 @@ $('btn-project').onclick=async()=>{
   }catch(error){console.error(error);status('Project save error: '+error.message);}
   finally{busy=false;}
 };
-$('btn-load').onclick=()=>$('project-file').click();
+$('btn-load').onclick=()=>{if(!busy)$('project-file').click();};
 $('project-file').onchange=async e=>{
   const file=e.target.files[0];e.target.value='';
-  if(!file)return;
-  busy=true;status('Loading project…');
+  if(!file||busy)return;
+  beginOperation('Opening project','Decoding project in background…');
   try{
-    let bytes=new Uint8Array(await file.arrayBuffer());
-    let data;
-    try{data=JSON.parse(strFromU8(gunzipSync(bytes)));}
-    catch{data=JSON.parse(strFromU8(bytes));}
-    if(data.format!=='peent3d'||data.version!==1)throw Error('Unsupported Peent3D project version');
-    const g=new THREE.BufferGeometry();
-    for(const key of ['position','normal','uv']){
-      const array=data.mesh?.[key];
-      if(!Array.isArray(array)||array.length>30_000_000)throw Error('Invalid '+key+' mesh data');
-      g.setAttribute(key,new THREE.Float32BufferAttribute(array,key==='uv'?2:3));
-    }
-    const result=prepareScene(new THREE.Mesh(g,new THREE.MeshStandardMaterial()),data.name);
+    await paintOpportunity();
+    const {model:result,project:data}=await importProject(file,message=>reportOperation(message));
+    reportOperation('Installing project geometry…',.12);
+    await paintOpportunity();
     gpu.setGeometry(result);
     layers=data.layers.map(l=>newLayer(l));
     nextMaskId=Math.max(nextMaskId,...layers.flatMap(l=>l.masks.map(m=>Number(m.id.split('-').at(-1))||0)))+1;
@@ -909,15 +937,19 @@ $('project-file').onchange=async e=>{
     gpu.setResolution(data.resolution);
     gpu.sampleCount=data.samples;
     gpu.rayDistance=data.distance;
-    await gpu.bake(status);
+    await gpu.bake((message,fraction)=>reportOperation(message,.15+.80*fraction));
     $('map-bake-status').textContent='✓ Mesh maps baked at '+gpu.size+'px · '+gpu.sampleCount+' ray samples';
+    reportOperation('Restoring painted masks…',.95);
+    await paintOpportunity();
     await gpu.restorePaintMasks(data.paintMasks);
+    await gpu.waitForGPU();
     $('mesh-info').textContent=result.name+' · '+result.triangleCount+' tris';
     renderLayers();renderProperties();refreshPreview();status('Project loaded');
   }catch(error){console.error(error);status('Open project failed: '+error.message);}
-  finally{busy=false;}
+  finally{endOperation();}
 };
 window.addEventListener('keydown',e=>{
+  if(busy)return;
   if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)return;
   if(e.ctrlKey&&e.key.toLowerCase()==='z'){
    e.preventDefault();
@@ -938,6 +970,6 @@ if(new URLSearchParams(location.search).get('smoke')==='1'){
   $('resolution').value='256';
   $('samples').value='8';
 }
-gpu.setGeometry(createDemoMesh());
+gpu.setGeometry(createDemoMesh({deferAnalysis:true}));
 $('mesh-info').textContent=gpu.model.name+' · '+gpu.model.triangleCount.toLocaleString()+' tris';
 bake();

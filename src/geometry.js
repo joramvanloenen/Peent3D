@@ -5,7 +5,7 @@ import {addTopologyEdgeData} from './edge.js';
 import {bakeSignedMeanCurvature} from './curvature.js';
 
 // All baking geometry is non-indexed: one unambiguous UV, normal and ID per triangle corner.
-export function createDemoMesh() {
+export function createDemoMesh({deferAnalysis=false}={}) {
   const geometry=new THREE.BoxGeometry(1,1,1).toNonIndexed();
   const uv=geometry.getAttribute('uv');
   for(let face=0;face<6;face++){
@@ -15,19 +15,45 @@ export function createDemoMesh() {
     }
   }
   uv.needsUpdate=true;
-  return prepareScene(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial()),'Default cube');
+  return prepareScene(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial()),'Default cube',{deferAnalysis});
 }
 
-export async function loadMesh(file) {
+export async function loadMesh(file,onProgress=()=>{}) {
   const ext = file.name.split('.').pop().toLowerCase();
   let root;
+  onProgress('Reading and parsing '+file.name+'…');
   if (ext === 'obj') root = new OBJLoader().parse(await file.text());
   else if (ext === 'glb' || ext === 'gltf') {
     const loader = new GLTFLoader();
+    // Only the geometry and material IDs are used by Peent3D. Do not decode
+    // unused glTF images (or touch DOM image loaders inside a worker).
+    loader.register(parser=>({
+      name:'PEENT_geometry_only',
+      loadMaterial:()=>Promise.resolve(new THREE.MeshStandardMaterial()),
+      beforeRoot(){
+        // Embedded GLTF buffers are data URIs. Decode them directly instead of
+        // asking FileLoader to fetch them (the desktop CSP disallows such
+        // requests); leave the binary chunk of GLB to GLTFLoader itself.
+        for(const [index,buffer] of (parser.json.buffers||[]).entries()){
+          if(buffer.uri===undefined&&index===0)continue;
+          const match=/^data:[^,]*;base64,(.*)$/is.exec(buffer.uri||'');
+          if(!match)throw Error('Use GLB or GLTF with embedded base64 buffers');
+          let bytes;
+          if(Uint8Array.fromBase64)bytes=Uint8Array.fromBase64(match[1]);
+          else{
+            const raw=atob(match[1]);bytes=new Uint8Array(raw.length);
+            for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+          }
+          if(bytes.byteLength<buffer.byteLength)throw Error('Incomplete embedded GLTF buffer');
+          parser.cache.add('buffer:'+index,Promise.resolve(bytes.buffer));
+        }
+      }
+    }));
     const bytes = await file.arrayBuffer();
     const gltf = await new Promise((resolve, reject) => loader.parse(bytes, '', resolve, reject));
     root = gltf.scene;
   } else throw Error('Supported mesh formats are .obj, .glb and embedded .gltf');
+  onProgress('Flattening triangles, normalizing mesh and preparing UVs…');
   return prepareScene(root, file.name, {deferAnalysis:true});
 }
 
@@ -137,6 +163,9 @@ export function prepareScene(root, name = 'Untitled', {deferAnalysis=false} = {}
   g.setAttribute('aUvCentroid',new THREE.BufferAttribute(centroids,2));
   g.setAttribute('aId', new THREE.BufferAttribute(ids, 1));
   g.setAttribute('aMeshId',new THREE.BufferAttribute(meshIDs,1));
+  const triangleIDs=new Float32Array(vertexCount);
+  for(let i=0;i<vertexCount;i++)triangleIDs[i]=Math.floor(i/3);
+  g.setAttribute('aTriangleId',new THREE.BufferAttribute(triangleIDs,1));
   g.computeBoundingBox();
   const bounds = g.boundingBox.clone();
   const center = bounds.getCenter(new THREE.Vector3());

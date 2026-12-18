@@ -2,7 +2,15 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **low-poly meshes**. It runs as an Electron desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.4.0 experimental preview, validated with Windows WebGL2 GUI smoke tests.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.4.1 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+
+## What's new in v0.4.1 — Responsive importing and baking
+
+- OBJ/GLB/embedded GLTF parsing, UV preparation, and project decoding run in a background worker; the viewport receives GPU-ready typed arrays and bounding volumes.
+- Curvature/topology, feature-edge detection, gravity-flow atlas generation, UV seam analysis and BVH construction run as independent CPU jobs on up to three workers. Workers reserve a CPU core and reduce concurrency for high-triangle-count meshes or low-memory devices. The live mesh is never detached, and cached analysis is reused for rebakes.
+- GPU UV maps are baked map-by-map; the ray maps are rendered in scissored tiles with non-blocking WebGL2 fences. Material composition yields between GPU batches. Samples, UVs and map resolution are unchanged.
+- The operation status bar shows completed stages, the current background job(s) or ray tile count, and elapsed time. Its activity animation and clock run independently of worker messages. Editing is temporarily locked during import/bake to prevent concurrent changes to the mesh and maps. Individual driver uploads or shader compilation may still cause brief stalls; there is no fake time-based completion percentage.
+- Imported meshes are displayed immediately and can be baked explicitly via **Mesh maps**. The default cube and opened .peent projects still bake automatically.
 
 ## What's new in v0.4.0 — Layers, masks & painting
 
@@ -19,7 +27,7 @@
 - Desktop project built for Windows x64 (Electron).
 - **Material browser and saved material library**: access via **Materials** in the top bar. Search built-in material starters and your own saved reusable materials, with sphere preview thumbnails and layer/mask details. **Save selected layer** or **Save entire stack** (including all procedural mask settings, PBR values and embedded image fills). **Use material** replaces the active material stack; **Add material layers** appends. Custom materials persist in Electron's application-data directory across restarts and portable EXE updates; browser builds fall back to localStorage. Mesh-specific paint strokes remain in project files.
 - **Default cube and 2048 px**: opens a clean cube with a non-overlapping 3×2 UV atlas, with full-resolution mesh maps baked at 2048 px by default (Windows GUI smoke test uses 256 px for speed). Existing project files keep their stored resolution.
-- **Mesh map bake dialog**: click **Mesh maps** in the top bar to view/edit resolution, ray samples, ray distance and rebake; the inspector now focuses on materials and mask layers. The mesh is baked on initial load/import and remains reusable through all material changes without further rebaking.
+- **Mesh map bake dialog**: click **Mesh maps** in the top bar to view/edit resolution, ray samples, ray distance and rebake; the inspector now focuses on materials and mask layers. The default cube and projects are baked on load; imported meshes can be baked explicitly. Mesh maps remain reusable through all material changes without further rebaking.
 - Import OBJ, GLB and embedded-resource GLTF. Multiple meshes are merged into one editable texture set.
 - Interactive PBR viewport with orbit, zoom, model framing, 3D painting, and 2D texture-map inspection.
 - GPU raster baking of **object-space position**, **world/object-space normals**, **curvature estimate**, **mesh/material ID**, **elevation**, **flat tangent normals**, and **surface coverage**.
@@ -57,7 +65,7 @@
 - Curvature is a **vertex-neighborhood approximation**, not a high-resolution multi-scale curvature baker. Accurate convex/concave hard-edge masks now use **topology-based angle/distance baking**, not this approximate curvature field.
 - AO/bent normal and thickness are GPU mesh-ray queries calculated at half map resolution, then sampled smoothly. The limited sample count and ray distance make them **local approximations**.
 - Weathering, scratches and leaking are **procedural approximations** informed by normal, edge and AO maps, rather than a physical exposure/erosion simulation. Review real-world assets and tune parameters for each model.
-- Overlapping UV layouts are detected on import and flagged because shared UVs cannot store distinct geometric maps for multiple surfaces. Missing UVs use a unique triangle atlas fallback. **Use properly authored UVs** for real assets; triangle-atlas padding and texel density are poor.
+- Overlapping UV layouts are detected during baking and flagged because shared UVs cannot store distinct geometric maps for multiple surfaces. Missing UVs use a unique triangle atlas fallback. **Use properly authored UVs** for real assets; triangle-atlas padding and texel density are poor.
 - Final PBR channels now receive four GPU padding/dilation passes along UV island borders. Dedicated seam adjacency and mipmap generation are still future work.
 - Project files currently embed nonindexed triangle arrays; large scenes may produce large save files.
 

@@ -34,13 +34,16 @@ jobs:
       - name: Publish GitHub release with direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.0-preview
+          tag_name: v0.4.1-preview
           target_commitish: main
-          name: Peent3D v0.4.0 — Windows smart materials preview
+          name: Peent3D v0.4.1 — Responsive mesh import & baking
           prerelease: true
           body: |
-            Peent3D v0.4.0 — layers, masking, and brush painting redesign.
+            Peent3D v0.4.1 — responsive mesh import, background geometry analysis and GPU baking.
 
+            - Mesh and project parsing run in background workers; up to three independent CPU baking jobs process curvature, edges, UV seams, gravity flow and BVH data.
+            - Responsive operation status bar with stage progress, independently animated activity and elapsed time.
+            - GPU ray maps bake in bounded tiles, reporting completed work using asynchronous WebGL2 fences.
             - Reworked hierarchical Layers & Masks inspector with expandable painted masks and independent smart-mask generator rows.
             - GPU layer blending: Normal, Multiply, Screen, Overlay, Add, Subtract, Darken and Lighten. Individual generator masks add Screen, Overlay, Difference, Darken and Lighten to existing combine options.
             - **Non-destructive painting on individual smart masks**: white reveals, black conceals; Restore Generated removes only manual paint corrections.
@@ -56,6 +59,6 @@ jobs:
 
             Download a portable EXE or Setup installer below under Assets.
           files: |
-            release/Peent3D Setup 0.4.0.exe
-            release/Peent3D 0.4.0.exe
+            release/Peent3D Setup 0.4.1.exe
+            release/Peent3D 0.4.1.exe
           fail_on_unmatched_files: true

@@ -59,14 +59,14 @@ test('mesh-map baker pads only uncovered texels and propagates RGBA validity bef
  assert.match(pad,/if\(p\.a>\.5&&d<dist\)/);
  assert.match(gpu,/_padBakeMap\(this\.maps\[name\],3\)/);
  assert.match(gpu,/this\.maps\[name\]=this\._padBakeMap\(this\.maps\[name\],4\)/);
- const raster=gpu.indexOf('this._bakeRaster();');
- const rays=gpu.indexOf('this._bakeRays();');
+ const raster=gpu.indexOf('await this._bakeRaster(');
+ const rays=gpu.indexOf('await this._bakeRays(');
  assert.ok(raster>=0&&raster<rays,'Valid UV padding must precede ray tracing');
 });
 
 test('AO is stitched at its baked map source, not just at the final smart mask',()=>{
  const rays=gpu.indexOf('this._stitchScalarMap(this.maps.ao,this.maps.ao.width);');
- const compositing=gpu.indexOf('this.compose();',rays);
+ const compositing=gpu.indexOf('this._composeSteps()',rays);
  assert.ok(rays>=0&&compositing>rays);
  const stitch=shader('seam-stitch.frag.glsl');
  assert.match(stitch,/float own=source\.a>\.0001\?source\.r\/source\.a:0\./);
