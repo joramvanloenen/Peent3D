@@ -1,3 +1,4 @@
+import {weatherDefaults,weatherSettings} from './weather.js';
 import {desktop} from './desktop.js';
 import {MASK_TYPES as masks,GRUNGE_TYPES,isOrganicNoise,isNoiseMask,isModifier,LEVELS_MASK} from './mask-types.js';
 import {createScrub,icon,initializeWorkspace} from './ui-components.js';
@@ -134,6 +135,7 @@ function newLayer(partial={}){
   projection:'triplanar',mask,imageData:null,textureMaps:{},texturesOnly:false,normalStrength:1,normalYFlip:false,visible:true,blendMode:'normal',paintMaskEnabled:true,
   seed:Math.random()*100,...partial
  };
+ if(layer.weather)layer.weather={...layer.weather};
  layer.textureMaps=normalizeTextureMaps(layer.textureMaps)||{};
  if(Array.isArray(partial.masks))normalizeLayerMasks(layer);
  else {
@@ -546,7 +548,8 @@ function undoRedo(redo){
 function setContext(context){
  const layer=currentLayer();if(!layer)return;
  propertyContext=context;
- if(context==='paint'){
+ if(context==='weather'){paintTarget='layer';setTool('weather',false);}
+ else if(context==='paint'){
    if(paintTarget==='effect'&&!layer.masks.some(m=>m.id===selectedMaskId&&!isModifier(m.mask)))paintTarget='layer';
    if(!['paint','erase','restore','fill'].includes(tool))setTool('paint',false);
  }else{
@@ -567,7 +570,7 @@ function renderProperties(){
  let effect=layer.masks.find(e=>e.id===selectedMaskId)||layer.masks[0];
  if(effect)selectedMaskId=effect.id;
  const tabs=$('property-tabs');tabs.replaceChildren();
- for(const [id,title] of [['material','Material'],['generator','Generators'],['paint','Paint']]){
+ for(const [id,title] of [['material','Material'],['generator','Generators'],['paint','Paint'],['weather','Weather']]){
    const tab=button(title,()=>setContext(id));tab.id='context-'+id;tab.classList.toggle('selected',propertyContext===id);
    tab.setAttribute('aria-pressed',String(propertyContext===id));tabs.append(tab);
  }
@@ -614,6 +617,31 @@ function renderProperties(){
      if(callback)callback();
      mark(index(),field,owner===layer?null:owner.id,regenerate);
    },'change');
+ }
+ if(propertyContext==='weather'){
+  const settings=weatherSettings(layer);
+  if(!gpu.maps.position){root.textContent='Bake mesh maps to simulate surface weathering.';return;}
+  function choice(name,key,choices){
+   const el=document.createElement('select');el.id='weather-'+key;
+   choices.forEach((v,i)=>el.append(new Option(v,String(i))));el.value=String(settings[key]);
+   row(name,el,v=>{settings[key]=Number(v);if(key==='profile')mark(index(),'paint');},'change');
+  }
+  choice('Material','profile',['Paint coat','Bare steel / iron','Non-rusting metal']);
+  choice('Click on mesh','kind',['Impact','Scratch','Water drop','Dirt splatter']);
+  const control=(name,key,min,max,step)=>root.append(numericControl({name,value:settings[key],min,max,step,defaultValue:weatherDefaults(layer)[key],onChange:v=>settings[key]=v}));
+  control('Force','force',.05,2,.05);control('Contact radius','radius',.025,.6,.005);control('Scratch angle','angle',-180,180,1);
+  section('Environmental exposure');
+  control('Rain & leaks','rain',0,1,.01);control('Airborne dirt','dust',0,1,.01);control('Erosion','abrasion',0,1,.01);
+  const actions=document.createElement('div');actions.className='property-actions weather-actions';
+  const action=(id,label,fn)=>{const b=button(label,fn);b.id='weather-'+id;actions.append(b);return b;};
+  action('age','Age × 10',()=>runWeather(layer,5,null,10));
+  action('storm','Age + impacts × 10',()=>runWeather(layer,4,null,10));
+  const has=gpu.weather.states.has(layer.id);
+  action('toggle',settings.enabled?'Bypass':'Enable',()=>{settings.enabled=!settings.enabled;mark(index(),'paint');renderProperties();}).disabled=!has;
+  action('reset','Reset',()=>{gpu.weather.clear(layer.id);settings.time=settings.events=0;mark(index(),'paint');renderProperties();}).disabled=!has;
+  root.append(actions);
+  const hint=document.createElement('div');hint.className='texture-map-summary';hint.textContent=settings.time+' exposure steps · '+settings.events+' events. Click repeatedly to build damage. Alt-drag to orbit. '+(settings.profile===0?'Chips expose layers underneath.':'');root.append(hint);
+  return;
  }
  if(propertyContext==='material'){
  const assigned=layerTextureMaps(layer);const count=Object.keys(assigned).length;
@@ -912,6 +940,7 @@ async function bake({closeOnSuccess=false}={}){
   }finally{
     endOperation();$('btn-bake').disabled=false;
     if(success&&closeOnSuccess)closeBakeDialog();
+    if(propertyContext==='weather')renderProperties();
   }
 }
 $('btn-bake').onclick=()=>bake({closeOnSuccess:true});
@@ -949,6 +978,7 @@ function setTool(name,render=true){
  tool=name;temporaryOrbit=false;
  $('brush-cursor').hidden=true;
  if(['paint','erase','restore','fill'].includes(name))propertyContext='paint';
+ else if(name!=='weather'&&propertyContext==='weather')propertyContext='material';
  else if(name==='orbit'&&propertyContext==='paint')propertyContext=paintTarget==='effect'?'generator':'material';
  ['orbit','paint','erase','restore','fill','sample'].forEach(id=>{const el=$('tool-'+id);el?.classList.toggle('active',id===name);el?.setAttribute('aria-pressed',String(id===name));});
  $('tool-restore').disabled=paintTarget!=='effect'||!currentLayer()?.masks.some(m=>m.id===selectedMaskId&&!isModifier(m.mask));
@@ -1012,8 +1042,27 @@ async function applyFill(layer,maskId,triangle){
    }
  }catch(error){console.error(error);status('Fill failed · '+error.message);}
 }
+async function runWeather(layer,kind,hit,count=1){
+ if(busy||!gpu.maps.position)return;
+ const batch=count>1;
+ if(batch)beginOperation('Simulating weathering','Preparing surface state…');
+ try{
+  if(!gpu.smartMasks.has(layer.id)||gpu.dirtySmart.has(layer.id))gpu.compose(layers,false);
+  for(let i=0;i<count;i++){
+   gpu.weather.step(layer,kind,hit);
+   if(batch){reportOperation('Exposure '+(i+1)+' / '+count,(i+1)/(count+1));await gpu.waitForGPU();await paintOpportunity();}
+  }
+  const index=layers.indexOf(layer);
+  gpu.markDirty(index,{smart:false});
+  if(batch){gpu.compose(layers,false);await gpu.waitForGPU();refreshPreview();}
+  else mark(index,'paint');
+  status('Weathering · '+layer.name+' · '+layer.weather.events+' events');
+ }catch(e){status('Weathering failed · '+e.message);console.error(e);}
+ finally{if(batch)endOperation();renderProperties();}
+}
 canvas.addEventListener('pointerdown',e=>{
  if(tool==='orbit'||temporaryOrbit||e.altKey||e.button!==0||busy||!gpu.maps.position)return;
+ if(tool==='weather'){const hit=hitForEvent(e),layer=currentLayer();if(hit&&layer)void runWeather(layer,weatherSettings(layer).kind,hit);return;}
  if(tool==='sample'){
    const hit=hitForEvent(e);
    if(hit?.uv){const color=gpu.sampleBaseColor(hit.uv);if(color){if(sampleTarget==='material')changeMaterialColor(color);else changeForegroundColor(color);colorPicker.remember(color);setTool(sampleReturnTool);status('Sampled '+color.toUpperCase());}}
@@ -1115,7 +1164,7 @@ function chooseUVs(model,{importing=false}={}){
   $('uv-keep').textContent=hasUV?'Keep existing UVs':model.geometry.getAttribute('uv')?'Keep incomplete UVs':'Import without UVs';
   const warning=$('uv-dialog-warning'),previousBake=!importing&&!!gpu.maps.position;
   warning.hidden=!previousBake;
-  warning.textContent=previousBake?'Replacing UVs clears the existing baked maps, painted masks and paint undo history. Material layers and their settings are kept, but UV-projected images may look different. Save your project first if you need to preserve the painted version.':'';
+  warning.textContent=previousBake?'Replacing UVs clears the existing baked maps, simulated weathering, painted masks and paint undo history. Material layers and their settings are kept, but UV-projected images may look different. Save your project first if you need to preserve the painted version.':'';
   return new Promise(resolve=>{
     uvDialog.returnValue='cancel';
     uvDialog.addEventListener('close',()=>resolve({choice:uvDialog.returnValue,options:{
@@ -1145,6 +1194,7 @@ async function installMesh(result,{previewUV=false}={}){
   reportOperation('Installing geometry · '+result.triangleCount.toLocaleString()+' triangles',.98);
   await paintOpportunity();
   gpu.setGeometry(result,{deferPresentation:true});
+  for(const layer of layers)if(layer.weather)layer.weather.events=layer.weather.time=0;
   $('mesh-info').textContent=result.name+' · '+result.triangleCount.toLocaleString()+' tris · '+result.geometry.getAttribute('position').count.toLocaleString()+' vertices'+(result.meshCount>1?' · '+result.meshCount+' meshes':'');
   $('map-bake-status').textContent=previewUV?'New UV layout · Rebake mesh maps when ready':'Not baked · Open Mesh Maps to bake when ready';
   setTool('orbit',false);
@@ -1222,6 +1272,7 @@ $('btn-export').onclick=async()=>{
   if(busy)return;
   busy=true;status('Encoding material and baked maps…');
   try{
+    if(gpu.interactive||gpu.dirtyChannels.size)gpu.compose(layers,false);
     const maps=await gpu.exportMaps();
     const archive=zipSync(maps,{level:4});
     const base=(gpu.model?.name||'Peent3D').replace(/\.[^.]+$/,'').replace(/[^a-z0-9_-]/gi,'_');
@@ -1380,6 +1431,11 @@ if(new URLSearchParams(location.search).get('smoke')==='1'){
     const pixels=new Uint8Array(4);
     gpu.renderer.readRenderTargetPixels(rt,Math.min(rt.width-1,Math.max(0,Math.floor(rt.width*u))),Math.min(rt.height-1,Math.max(0,Math.floor(rt.height*v))),1,1,pixels);
     return Array.from(pixels);
+  };
+  window.__peentWeatherPixel=(key,u,v)=>{
+   const rt=gpu.weather.states.get(selected)?.[key];if(!rt)return null;
+   const pixels=new Uint16Array(4);gpu.renderer.readRenderTargetPixels(rt,Math.floor(rt.width*u),Math.floor(rt.height*v),1,1,pixels);
+   return Array.from(pixels,THREE.DataUtils.fromHalfFloat);
   };
   window.__peentReadMaterialPixel=(name,u,v)=>{
     const rt=name==='normal'?gpu.padded.normal||gpu.normalResult:gpu.padded[name]||gpu.composites.at(-1)?.[name];

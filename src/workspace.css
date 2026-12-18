@@ -388,3 +388,4 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 #texture-set-dialog [hidden]{display:none!important}
 #texture-set-apply{justify-self:end;padding:7px 12px}
 .texture-map-summary{font-size:11px;color:#b9c3cf;line-height:1.55;padding:4px 0;overflow-wrap:anywhere}
+.property-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.weather-actions{display:flex;flex-wrap:wrap;gap:5px}.weather-actions button{font-size:11px;padding:4px 7px}

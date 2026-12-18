@@ -1,6 +1,7 @@
 precision highp float;
 in vec2 vUv;
-uniform sampler2D uPrevious;
+uniform sampler2D uPrevious,uDamage,uClimate;
+uniform int uWeather;
 uniform sampler2D uPosition;
 uniform sampler2D uNormal;
 uniform sampler2D uSmartMask;
@@ -87,6 +88,11 @@ void main(){
  float mask=texture(uSmartMask,vUv).r*texture(uPaint,vUv).r*uOpacity;
  vec3 initial=uMode==0?vec3(.65):uMode==1?vec3(.65):uMode==3?vec3(.5):uMode==4?vec3(.5,.5,1.):uMode==5?vec3(1.):vec3(0.);
  vec4 previous=uHasPrevious==1?texture(uPrevious,vUv):vec4(initial,1.);
+ vec4 damage=vec4(0.),climate=vec4(0.);
+ if(uWeather>=0){
+  damage=texture(uDamage,vUv);climate=texture(uClimate,vUv);
+  if(uWeather==0)mask*=1.-max(damage.a,smoothstep(.18,.85,damage.g));
+ }
  if(uHasImage==0&&(uTexturesOnly==1||uMode>=4)){frag=vec4(previous.rgb,1.);return;}
  if(uMode==4){
    vec3 detail=uProjection==1?triplanarNormal(pos.xyz*uScale,n):unpackNormal(texture(uImage,vUv*uScale).rgb);
@@ -105,5 +111,17 @@ void main(){
  else if(uMode==2)value=vec3(uHasImage==1?scalar(image):clamp(uMetallic,0.,1.));
  else if(uMode==3)value=vec3(uHasImage==1?clamp(scalar(image)+uHeight,0.,1.):clamp(.5+uHeight+variation*.10,0.,1.));
  else value=vec3(scalar(image));
+ if(uWeather>=0){
+  float oxide=uWeather==1?climate.g:0.;
+  float dirt=climate.b,wet=climate.r;
+  if(uMode==0){
+   value=mix(value,vec3(.54,.51,.46),damage.g*.72);
+   value=mix(value,vec3(.33,.077,.018),oxide);
+   value=mix(value,vec3(.095,.063,.032),dirt);
+   value*=1.-.32*wet-.25*climate.a;
+  }else if(uMode==1)value=vec3(mix(mix(value.r,.89,max(oxide,dirt)),.13,wet));
+  else if(uMode==2)value*=1.-max(oxide,dirt);
+  else if(uMode==3)value=clamp(value+vec3(.019*oxide+.01*dirt-.055*damage.g-.16*damage.b-.045*damage.a),0.,1.);
+ }
  frag=vec4(mix(previous.rgb,blendLayer(previous.rgb,value,uBlendMode),mask),1.);
 }

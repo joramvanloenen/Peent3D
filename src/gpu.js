@@ -1,3 +1,4 @@
+import {Weather} from './weather.js';
 import {layerTextureMaps,textureComponentIndex} from './texture-sets.js';
 import * as THREE from 'three';
 import {isModifier} from './mask-types.js';
@@ -53,7 +54,7 @@ function disposeTargets(collection){
 
 export class PeentGPU {
   constructor(element){
-    this.element=element;
+    this.element=element;this.weather=new Weather(this,target,shader);
     this.renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
     this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -190,6 +191,7 @@ export class PeentGPU {
   setGeometry(result,{deferPresentation=false}={}){
     this._deferPresentation=deferPresentation;
     this.endScreenStroke();
+    this.weather.reset();
     this._invalidateScreenDepth(true);
     const oldGeometries=new Set([this.model?.geometry,this.mesh?.geometry,this.bakeGeometry]);
     if(this.mesh)this.scene.remove(this.mesh);
@@ -800,6 +802,7 @@ export class PeentGPU {
     let start=Math.min(this.dirtyFrom,this.composites.length);
     const geometryBounds=this.model.geometry.boundingBox;
     const uniforms={
+      uWeather:U(-1),uDamage:U(this.whiteTexture),uClimate:U(this.whiteTexture),
       uPrevious:U(null),uPosition:U(this.maps.position.texture),
       uNormal:U(this.maps.worldNormal.texture),uSmartMask:U(this.whiteTexture),
       uPaint:U(null),uImage:U(this.whiteTexture),uHasImage:U(0),
@@ -831,6 +834,10 @@ export class PeentGPU {
       // Four PBR channels reuse this cached GPU smart mask.
       const smart=yield* this._renderSmartMask(layer,geometryBounds);
       live.uSmartMask.value=smart.texture;
+      const weather=layer.weather?.enabled&&this.weather.states.get(layer.id);
+      live.uWeather.value=weather?layer.weather.profile:-1;
+      live.uDamage.value=weather?weather.damage.texture:this.whiteTexture;
+      live.uClimate.value=weather?weather.climate.texture:this.whiteTexture;
       for(let channel=0;channel<CHANNELS.length;channel++){
         const name=CHANNELS[channel];
         if(!enabled.has(name))continue;
@@ -957,7 +964,9 @@ export class PeentGPU {
   }
   getPreviewTexture(){
     const last=this.composites.at(-1);
+    const weather=this.weather.states.get(this.selectedLayerId);
     const outputs={
+      damage:weather?.damage.texture,climate:weather?.climate.texture,
       material:(this.interactive?null:this.padded.baseColor?.texture)||last?.baseColor?.texture,
       baseColor:(this.interactive?null:this.padded.baseColor?.texture)||last?.baseColor?.texture,
       roughness:(this.interactive?null:this.padded.roughness?.texture)||last?.roughness?.texture,
@@ -1052,6 +1061,7 @@ export class PeentGPU {
     this._prunePaintHistory(h=>h.layerId===layer.id&&!h.maskId);
   }
   removeLayerResources(layer){
+    this.weather.clear(layer.id);
     this.removeLayerPaint(layer);
     for(const effect of layer.masks||[])this.removeGenerator(layer,effect.id);
     this._removeTarget(this.smartMasks,layer.id);this.dirtySmart.delete(layer.id);
@@ -1090,6 +1100,7 @@ export class PeentGPU {
     this._restorePaintEntry(entry,this.paintUndo);return true;
   }
   duplicateLayerPaint(sourceLayer,newLayer){
+    this.weather.duplicate(sourceLayer.id,newLayer.id);
     const src=this.paintMasks.get(sourceLayer.id);
     if(src&&sourceLayer.paintMaskEnabled!==false)this.paintMasks.set(newLayer.id,this._copyTarget(src));
     for(let i=0;i<sourceLayer.masks.length;i++){
@@ -1344,6 +1355,13 @@ export class PeentGPU {
     // Export each authored smart mask for use in Unity or external material workflows.
     for(let i=0;i<this.layers.length;i++){
       const layer=this.layers[i];
+      const pair=this.weather.states.get(layer.id);
+      if(pair&&layer.weather?.enabled){
+        const names=['Fatigue','Scratches','Dents','Loss','Moisture','Rust','Dirt','Stains'];
+        for(let j=0;j<names.length;j++){
+          files['Weather_'+(i+1)+'_'+names[j]+'.png']=await this.mapPNG(j<4?pair.damage:pair.climate,4+j%4);
+        }
+      }
       const mask=this.smartMasks.get(layer.id);
       if(!(layer.masks||[layer]).some(e=>e.mask!==0) || !mask)continue;
       const slug=layer.name.replace(/[^a-z0-9_-]+/gi,'_').slice(0,50)||'Mask';
@@ -1391,6 +1409,11 @@ export class PeentGPU {
     const cache={maps:{},edgeMaps:{},paint:{},effectPaint:{},atlases:{},
       bakeGeometry:this.bakeGeometry!==this.model.geometry?packGeometry(this.bakeGeometry,undefined,true):null};
     const jobs=[];
+    cache.weather={};
+    for(const [id,pair] of this.weather.states){
+      const record=cache.weather[id]={};
+      for(const key of ['damage','climate'])jobs.push([record,key,pair[key]]);
+    }
     for(const [name,rt] of Object.entries(this.maps))jobs.push([cache.maps,name,rt]);
     for(const [key,rt] of this.edgeMaps)if(rt!==this.maps.edges)jobs.push([cache.edgeMaps,key,rt]);
     for(const [id,rt] of this.paintMasks)jobs.push([cache.paint,id,rt]);
@@ -1430,6 +1453,10 @@ export class PeentGPU {
       const bounds=this.model.geometry.boundingBox;
       this.uvBakeMaterial=shader(uvVert,uvFrag,{uMode:U(0),uMin:U(bounds.min.clone()),uSize:U(bounds.getSize(new THREE.Vector3())),uUVTexel:U(new THREE.Vector2())});
       const jobs=[];
+      for(const [id,record] of Object.entries(cache.weather||{})){
+        const pair={};this.weather.states.set(id,pair);
+        for(const key of ['damage','climate'])jobs.push([key,record[key],rt=>pair[key]=rt]);
+      }
       for(const [key,c] of Object.entries(cache.maps))jobs.push([key,c,rt=>this.maps[key]=rt]);
       for(const [key,c] of Object.entries(cache.edgeMaps||{}))jobs.push([key,c,rt=>this.edgeMaps.set(key,rt)]);
       for(const [key,c] of Object.entries(cache.paint||{}))jobs.push([key,c,rt=>this.paintMasks.set(key,rt)]);
@@ -1503,6 +1530,7 @@ export class PeentGPU {
   }
   setResolution(size){this.size=Math.min(2048,Math.max(256,size|0));}
   dispose(){
+    this.weather.reset();this.weather.mat.dispose();
     this._running=false;this._resizer.disconnect();
     disposeTargets(this.maps);disposeTargets(this.composites);disposeTargets(this.padded);
     this.features?.dispose();this.runoff?.dispose();this.uvSeams?.dispose();this.uvBakeMaterial?.dispose();this.featureEdgeMaterial?.dispose();

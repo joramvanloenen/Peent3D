@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.13.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.14.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -332,3 +332,11 @@ Choose Mesh UVs or Triplanar and adjust tiling. Base color is decoded from sRGB;
 ### Cached project snapshots (version 3)
 
 Saving a project now writes a compressed binary archive containing the exact source UVs and positions, expanded paint geometry (including any fallback UV layout), lossless raw half-float/byte mesh maps, edge threshold caches, feature/runoff/seam atlases, and authored paint masks. Imported image files are embedded once even when reused by packed channels. Compression and archive decoding run in the background worker; GPU map transfer reports progress. Opening a new-format baked project restores all stored data directly, **without running Auto UV, CPU bake analysis, BVH construction, UV rasterization or ray baking**. Material layer composition uses the restored maps, so generators and painting remain editable. A manually requested rebake still works; it builds a BVH if needed. Legacy v1/v2 projects do not contain bake results and require a one-time bake before saving in the new format. Unbaked projects stay unbaked on reopen. Files may be larger than older projects because the bake is actually stored. The archive has a 1 GiB compressed / 2 GiB uncompressed snapshot limit.
+
+## v0.14.0 — Weather
+
+After baking, select a layer and choose **Weather**. For painted metal, place a paint layer above a steel layer. Choose each layer’s profile explicitly if the name and metallic-value guess is wrong. Alt-drag orbits. Click on the mesh or UV view to apply impacts, directional scratches, water or splatter. Adjust force and radius and strike the same spot repeatedly to accumulate fatigue. Bypass compares against the original. Reset discards that layer’s state.
+
+**Age × 10** advances gravity-driven moisture exchange, ledge runoff, evaporation, erosion, dirt and oxidation. **Age + impacts × 10** also samples eight triangle contacts per step. Impacts use normalized object space. Local water exchange is bounded by geometric proximity, with precomputed runoff paths crossing UV seams. Recesses shelter moisture and accelerate corrosion on iron/steel. Paint chips reveal lower layers. Each layer has independent state, so age the steel separately. Non-rusting metal disables new oxide growth. These are artistic approximations. The damage affects PBR channels and height-derived normals without deforming vertices. Texture-only layers affect their assigned channels.
+
+State is allocated on demand at up to 1024 × 1024 per layer in two RGBA16F targets with one shared scratch target. The Damage and Climate views show the first three channels of each. Export writes separate fatigue, scratch, dent, material loss, moisture, rust, dirt and stain masks. Simulation state is included in project archives. UV replacement and mesh replacement clear surface state. Weather events have independent reset and bypass controls and do not enter the paint undo stack.

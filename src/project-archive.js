@@ -142,6 +142,13 @@ export function validateProjectSnapshot(project){
   const a=c.atlases?.[name];
   if(!dims(a)||a.width>65536||a.height>65536||!(a.data instanceof Float32Array)||a.data.length!==a.width*a.height*4)throw Error('Invalid '+name+' cache.');
  }
+ for(const [id,pair] of Object.entries(c.weather||{})){
+  if(!project.layers.some(l=>l.id===id&&l.weather))throw Error('Missing weathering layer.');
+  for(const field of ['damage','climate']){
+   const record=pair[field];if(![256,512,1024].includes(record?.width)||record.type!=='half'||record.width!==pair.damage.width)throw Error('Invalid weathering state.');
+   map(record,record.width);
+  }
+ }
  for(const record of [...Object.values(c.paint||{}),...Object.values(c.effectPaint||{})])map(record);
  return project;
 }
