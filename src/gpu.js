@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {isModifier} from './mask-types.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {runBakeAnalysis,expandBakeMesh} from './worker-client.js';
 import {attachAttributes,unpackAtlas} from './mesh-jobs.js';
@@ -74,6 +75,14 @@ export class PeentGPU {
     this.uvViewScene=new THREE.Scene();
     this.viewQuad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial({toneMapped:false}));
     this.uvViewScene.add(this.viewQuad);
+    this.uvLayoutMaterial=shader(
+      `precision highp float; in vec2 uv; in float aUVChart; uniform vec2 uScale; flat out float vChart;
+       void main(){vChart=aUVChart;gl_Position=vec4((uv*2.-1.)*uScale,0.,1.);}`,
+      `precision highp float; flat in float vChart; out vec4 frag;
+       void main(){float t=fract(sin(vChart*71.71)*43758.54); vec3 c=mix(vec3(.30,.49,.59),vec3(.69,.45,.28),t);
+       frag=vec4(c,1.);}`,{uScale:U(new THREE.Vector2(1,1))});
+    this.uvLayoutMaterial.defaultAttributeValues.aUVChart=[0];
+    this.uvLayoutMesh=null;
     this.viewCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
     this.raycaster=new THREE.Raycaster();
     this.size=2048;this.sampleCount=16;this.rayDistance=.35;
@@ -119,8 +128,14 @@ export class PeentGPU {
     this._needsRender=false;
     this.renderer.setRenderTarget(null);
     if(this.view==='uv'){
-      const map=this.getPreviewTexture();
-      this.viewQuad.material.map=map||null;
+      const layout=this.channel==='uvLayout';
+      const map=layout?null:this.getPreviewTexture(),material=this.viewQuad.material;
+      if(Boolean(material.map)!==Boolean(map))material.needsUpdate=true;
+      material.map=map||null;material.color.set(layout?0x171b22:0xffffff);
+      if(this.uvLayoutMesh){
+        this.uvLayoutMesh.visible=layout;
+        this.uvLayoutMaterial.uniforms.uScale.value.set(this.viewQuad.scale.x*.96,this.viewQuad.scale.y*.96);
+      }
       this.renderer.render(this.uvViewScene,this.viewCamera);
     } else this.renderer.render(this.scene,this.camera);
   }
@@ -129,6 +144,8 @@ export class PeentGPU {
     const oldGeometries=new Set([this.model?.geometry,this.mesh?.geometry,this.bakeGeometry]);
     if(this.mesh)this.scene.remove(this.mesh);
     if(this.uvMesh)this.uvScene.remove(this.uvMesh);
+    if(this.uvLayoutMesh)this.uvViewScene.remove(this.uvLayoutMesh);
+    this.uvLayoutMesh=null;
     for(const g of oldGeometries)g?.dispose();
     this.uvMesh=null;this.bakeGeometry=null;
     this.bvh?.dispose();
@@ -173,6 +190,11 @@ export class PeentGPU {
     this.previewMaterial.needsUpdate=true;
     if(this.channelMaterial){this.channelMaterial.map=null;this.channelMaterial.needsUpdate=true;}
     this.model=result;
+    if(geometry.getAttribute('uv')){
+      this.uvLayoutMesh=new THREE.Mesh(geometry,this.uvLayoutMaterial);
+      this.uvLayoutMesh.frustumCulled=false;this.uvLayoutMesh.renderOrder=10;this.uvLayoutMesh.visible=false;
+      this.uvViewScene.add(this.uvLayoutMesh);
+    }
     // Keep the reference grid BELOW the model instead of cutting through geometry.
     this.grid.position.y=result.geometry.boundingBox.min.y-.05;
     this.mesh=new THREE.Mesh(result.geometry,this.previewMaterial);
@@ -499,6 +521,7 @@ export class PeentGPU {
     if(!this.smartMaterial){
       const names=['uPosition','uNormal','uEdges','uAO','uThickness','uCurvature','uSignedMeanCurvature','uTriangleIndex','uRunoffSegments','uRunoffWidth',
         'uMask','uInvert','uSeed','uScale','uContrast','uBreakup',
+        'uNoiseType','uNoiseDetail','uNoiseWarp','uNoiseMin','uNoiseMax','uLevelMin','uLevelMax',
         'uBreakupHardness','uBreakupPosition','uBreakupWidth','uEdgeDistance',
         'uAngleThreshold','uSoftness','uDensity','uLength','uWidth',
         'uDirection','uGravity','uCavity','uAOProtect','uTopBias',
@@ -517,6 +540,9 @@ export class PeentGPU {
       uRunoffSegments:this.runoff.texture,uRunoffWidth:this.runoff.width,
       uMask:effect.mask,uInvert:effect.maskInvert?1:0,uSeed:effect.seed??layer.seed??0,
       uScale:effect.scale??3,uContrast:effect.contrast??1,uBreakup:effect.breakup??0,
+      uNoiseType:effect.noiseType??0,uNoiseDetail:effect.noiseDetail??.5,uNoiseWarp:effect.noiseWarp??.35,
+      uNoiseMin:effect.noiseMin??0,uNoiseMax:effect.noiseMax??1,
+      uLevelMin:effect.levelMin??0,uLevelMax:effect.levelMax??1,
       uBreakupHardness:effect.breakupHardness??.55,
       uBreakupPosition:effect.breakupPosition??.53,uBreakupWidth:effect.breakupWidth??.60,
       uEdgeDistance:effect.edgeDistance??.035,uAngleThreshold:effect.angleThreshold??180,
@@ -590,7 +616,7 @@ export class PeentGPU {
     const enabled=effects.filter(e=>e.enabled!==false);
     if(!this.maskBlendMaterial)this.maskBlendMaterial=shader(quadVert,maskBlendFrag,{
       uPrevious:U(this.whiteTexture),uEffect:U(this.whiteTexture),
-      uMode:U(0),uOpacity:U(1)
+      uMode:U(0),uOpacity:U(1),uLevelMin:U(0),uLevelMax:U(1)
     });
     if(!this.maskScratch || this.maskScratch.width!==width){
       this.maskScratch?.dispose();this.maskScratch=target(width);
@@ -605,16 +631,27 @@ export class PeentGPU {
     }
     for(let i=0;i<enabled.length;i++){
       const effect=enabled[i];
-      const t=this._renderEffect(layer,effect,bounds,width);
+      const modifier=isModifier(effect.mask);
+      const t=modifier?this.whiteTexture:this._renderEffect(layer,effect,bounds,width);
       const u=this.maskBlendMaterial.uniforms;
       u.uPrevious.value=previous;
       u.uEffect.value=t;
       u.uMode.value=i===0?6:['replace','multiply','add','subtract','max','min','screen','overlay','difference','darken','lighten'].indexOf(effect.combine||'multiply');
-      u.uMode.value=Math.max(0,u.uMode.value);
+      u.uMode.value=modifier?12:Math.max(0,u.uMode.value);
+      u.uLevelMin.value=effect.levelMin??0;u.uLevelMax.value=effect.levelMax??1;
       u.uOpacity.value=effect.opacity??1;
       const dst=i%2===(enabled.length-1)%2?out:this.maskScratch;
       this._draw(this.maskBlendMaterial,dst);
       previous=dst.texture;
+      if(modifier){
+        // Keep the modifier's cumulative result available for isolated preview.
+        let preview=this.effectMasks.get(effect.id);
+        if(preview&&preview.width!==width){preview.dispose();preview=null;}
+        if(!preview){preview=target(width);this.effectMasks.set(effect.id,preview);}
+        u.uMode.value=0;u.uEffect.value=previous;u.uOpacity.value=1;
+        this._draw(this.maskBlendMaterial,preview);
+        this.dirtyEffects.delete(effect.id);
+      }
       yield 'Generated mask '+(i+1)+'/'+enabled.length+' for '+layer.name;
     }
     // Bilinear sampling during the seam pass reconstructs both island sides
@@ -699,7 +736,7 @@ export class PeentGPU {
         }
         live.uPrevious.value=previous;
         live.uHasPrevious.value=previous?1:0;
-        live.uPaint.value=this._mask(layer).texture;
+        live.uPaint.value=layer.paintMaskEnabled===false?this.whiteTexture:this._mask(layer).texture;
         const img=this.imageTextures.get(layer.id);
         live.uImage.value=img||this.whiteTexture;
         live.uHasImage.value=img?1:0;
@@ -730,6 +767,10 @@ export class PeentGPU {
       rt.dispose();this.effectPaintMasks.delete(id);this.dirtyPaintEffects.delete(id);
     }
     for(const [id,rt] of this.effectPaintComposites)if(!masksActive.has(id)){rt.dispose();this.effectPaintComposites.delete(id);}
+    if(!layers.length){
+      disposeTargets(this.padded);this.padded={};this.normalResult?.dispose();this.normalResult=null;
+      this.dirtyFrom=0;this.dirtyChannels.clear();this._updateMaterial();return;
+    }
     if(interactive){
       for(const name of activeChannels)this.dirtyChannels.delete(name);
       this.dirtyFrom=this.dirtyChannels.size?start:layers.length;
@@ -774,7 +815,7 @@ export class PeentGPU {
     if(!this.normalResult)this.normalResult=target(this.size);
     const last=this.composites.at(-1);
     const mat=shader(quadVert,normalFrag,{
-      uHeight:U(this.padded.height?.texture||last?.height?.texture||this.maps.height.texture),
+      uHeight:U(this.padded.height?.texture||last?.height?.texture||this.maps.elevation.texture),
       uCoverage:U(this.maps.position.texture),
       uTexel:U(new THREE.Vector2(1/this.size,1/this.size)),
       uStrength:U(8)
@@ -792,7 +833,7 @@ export class PeentGPU {
     this.previewMaterial.normalMap=this.padded.normal?.texture||this.normalResult?.texture||null;
     this.previewMaterial.color.set(0xffffff);
     this.previewMaterial.roughness=1;
-    this.previewMaterial.metalness=1;
+    this.previewMaterial.metalness=last?1:0;
     const newFlags=[!!this.previewMaterial.map,!!this.previewMaterial.roughnessMap,
       !!this.previewMaterial.metalnessMap,!!this.previewMaterial.normalMap];
     if(oldFlags.some((flag,i)=>flag!==newFlags[i]))this.previewMaterial.needsUpdate=true;
@@ -869,6 +910,35 @@ export class PeentGPU {
     for(const h of [...this.paintUndo,...this.paintRedo])h.rt.dispose();
     this.paintUndo.length=0;this.paintRedo.length=0;
   }
+  _prunePaintHistory(predicate){
+    for(const entries of [this.paintUndo,this.paintRedo]){
+      for(let i=entries.length-1;i>=0;i--)if(predicate(entries[i]))entries.splice(i,1)[0].rt.dispose();
+    }
+  }
+  _removeTarget(store,id){store.get(id)?.dispose();store.delete(id);}
+  removeMaskPaint(layer,maskId){
+    this._removeTarget(this.effectPaintMasks,maskId);
+    this._removeTarget(this.effectPaintComposites,maskId);
+    this.dirtyPaintEffects.delete(maskId);
+    this._prunePaintHistory(h=>h.layerId===layer.id&&h.maskId===maskId);
+    this.markDirty(this.layers.indexOf(layer),{smart:true,maskId,effectChanged:false});
+  }
+  removeGenerator(layer,maskId){
+    this.removeMaskPaint(layer,maskId);
+    this._removeTarget(this.effectMasks,maskId);this.dirtyEffects.delete(maskId);
+  }
+  removeLayerPaint(layer){
+    layer.paintMaskEnabled=false;
+    this._removeTarget(this.paintMasks,layer.id);
+    this._prunePaintHistory(h=>h.layerId===layer.id&&!h.maskId);
+  }
+  removeLayerResources(layer){
+    this.removeLayerPaint(layer);
+    for(const effect of layer.masks||[])this.removeGenerator(layer,effect.id);
+    this._removeTarget(this.smartMasks,layer.id);this.dirtySmart.delete(layer.id);
+    this._removeTarget(this.imageTextures,layer.id);
+    this._prunePaintHistory(h=>h.layerId===layer.id);
+  }
   _copyTarget(source){
     const dest=target(this.size,THREE.UnsignedByteType);
     const mat=shader(quadVert,copyFrag,{uTexture:U(source.texture),uMode:U(0)});
@@ -902,7 +972,7 @@ export class PeentGPU {
   }
   duplicateLayerPaint(sourceLayer,newLayer){
     const src=this.paintMasks.get(sourceLayer.id);
-    if(src)this.paintMasks.set(newLayer.id,this._copyTarget(src));
+    if(src&&sourceLayer.paintMaskEnabled!==false)this.paintMasks.set(newLayer.id,this._copyTarget(src));
     for(let i=0;i<sourceLayer.masks.length;i++){
       const effect=sourceLayer.masks[i],next=newLayer.masks[i];
       if(!next)continue;
@@ -1059,8 +1129,8 @@ export class PeentGPU {
   }
   async restorePaintMasks(masks){
     for(const [id,bytes] of Object.entries(masks||{})){
-      const layer=this.layers.find(l=>l.id===id);
-      const effect=this.layers.some(l=>(l.masks||[]).some(e=>e.id===id));
+      const layer=this.layers.find(l=>l.id===id&&l.paintMaskEnabled!==false);
+      const effect=this.layers.some(l=>(l.masks||[]).some(e=>e.id===id&&!isModifier(e.mask)));
       if(!layer&&!effect)continue;
       const blob=new Blob([new Uint8Array(bytes)],{type:'image/png'});
       const bitmap=await createImageBitmap(blob);
@@ -1095,6 +1165,7 @@ export class PeentGPU {
     this._clearPaintHistory();this.brushScratch?.dispose();
     this.brushMaterial?.dispose();this.maskPaintMaterial?.dispose();
     this.bvh?.dispose();this.normalResult?.dispose();
+    this.uvLayoutMaterial.dispose();
     this.controls.dispose();this.renderer.dispose();
   }
 }

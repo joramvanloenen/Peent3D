@@ -407,6 +407,7 @@ const path = require('node:path');
       obj+='f '+a+'/'+a+' '+b+'/'+b+' '+(b+1)+'/'+(b+1)+' '+(a+1)+'/'+(a+1)+'\n';
     }
     await page.locator('#mesh-file').setInputFiles({name:'smoke-grid.obj',mimeType:'text/plain',buffer:Buffer.from(obj)});
+    await page.locator('#uv-keep').click({timeout:180000});
     await page.waitForFunction(()=>document.getElementById('operation-progress').hidden&&
       /^Mesh imported|^Import failed/.test(document.getElementById('status').textContent),null,{timeout:30000});
     assert.match(await page.locator('#status').innerText(),/^Mesh imported/);

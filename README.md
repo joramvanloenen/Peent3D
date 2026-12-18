@@ -257,3 +257,14 @@ Brush sliders affect stamping and interpolation without forcing geometry-map reb
 - Bake the full geometry without a fixed 342,392-triangle cap. Sparse, device-sized atlases store only populated data, shared feature segments, and compact ray-tracing BVH nodes. Real VRAM/RAM and data texture size still limit the maximum practical mesh. High-density meshes can take longer and benefit from lower map resolution/ray sample count for preview bakes; this does not change the mesh.
 - Material recipes from the Electron app-data directory are copied on first use when no Tauri material library exists. Projects are unchanged.
 - `npm test` includes dense mesh regressions; `npm run build && npx playwright-core install chromium && npm run test:ui` exercises the browser renderer. Windows CI compiles and packages the native shell.
+
+
+## v0.8.0 — Auto UV and organic masks
+
+- On mesh import, choose **Keep existing UVs**, **Auto unwrap**, or **Cancel**. For a mesh without usable UVs, auto unwrap is recommended; it can also be done later using **Auto UV** in the top toolbar.
+- xatlas runs offline in a cancellable dedicated worker, retains triangle order, object/material IDs and normals, and packs charts into one square UV tile with configurable padding. The 2D UV layout can be inspected before baking. Replacing UVs on a painted mesh clears UV-dependent baked maps, masks and undo history after confirmation; material settings survive.
+- New 3D noise generators: Warped clouds, Organic cells, Crackle veins, Pitted speckles, Fibrous marble, Ridged turbulence. They are also options for procedural grunge. Noise types have editable scale, seed, detail and warp; Min/Max thresholds remap grayscale to 0–1.
+- Add a **Levels** effect in the generator stack to remap the accumulated results above it, without modifying their settings. Min is the black point, Max the white point, with modifier opacity and reordering.
+- Direct delete controls on layers, paint masks, generators, Levels and painted corrections. Deleted paint resources and their undo entries are released; even the final layer can be removed. Add a new material or paint layer to start over.
+- The xatlas and xatlas-wasm MIT license notices are distributed in `THIRD_PARTY_NOTICES.txt`.
+- Tests: `npm test`, `npm run test:ui`, `npm run test:features` (after build and Playwright Chromium installation).

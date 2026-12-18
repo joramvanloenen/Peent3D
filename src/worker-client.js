@@ -1,12 +1,13 @@
 // Inline Vite workers work in the packaged Tauri application too,
 // without weakening the application CSP or sharing the live renderer context.
 import MeshWorker from './mesh-worker.js?worker&inline';
+import UVWorker from './uv-worker.js?worker&inline';
 import {BAKE_TASKS,packGeometry,unpackGeometry,unpackModel,transferBuffers,workerLimit} from './mesh-jobs.js';
 
-export function runMeshJob(task,payload,{onProgress=()=>{},signal}={}){
+export function runMeshJob(task,payload,{onProgress=()=>{},signal,WorkerClass=MeshWorker}={}){
   return new Promise((resolve,reject)=>{
     if(signal?.aborted){reject(Error('Mesh operation aborted'));return;}
-    const worker=new MeshWorker();
+    const worker=new WorkerClass();
     let settled=false;
     const finish=(error,result)=>{
       if(settled)return;
@@ -17,7 +18,7 @@ export function runMeshJob(task,payload,{onProgress=()=>{},signal}={}){
     const abort=()=>finish(Error('Mesh operation aborted'));
     signal?.addEventListener('abort',abort,{once:true});
     worker.onmessage=({data})=>{
-      if(data.type==='progress')onProgress(data.message);
+      if(data.type==='progress')onProgress(data.message,data.fraction);
       else if(data.type==='result')finish(null,data.result);
       else if(data.type==='error')finish(Error(data.message));
     };
@@ -29,6 +30,12 @@ export function runMeshJob(task,payload,{onProgress=()=>{},signal}={}){
 }
 export async function importMesh(file,onProgress){
   return unpackModel(await runMeshJob('import',{file},{onProgress}));
+}
+export async function unwrapMesh(model,options,{onProgress,signal}={}){
+  const names=['position','normal','aId','aMeshId'];
+  const source={...model,geometry:packGeometry(model.geometry,names,true)};
+  const result=await runMeshJob('unwrap',{model:source,options},{onProgress,signal,WorkerClass:UVWorker});
+  return unpackModel(result);
 }
 export async function importProject(file,onProgress){
   const data=await runMeshJob('project',{file},{onProgress});

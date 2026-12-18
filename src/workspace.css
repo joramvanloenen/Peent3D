@@ -266,3 +266,23 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .preset-apply-buttons button,.material-browser-actions button{height:30px}
 
 .material-detail-thumbnail{object-fit:contain}
+
+/* Contextual UV import and replacement choice. The native dialog makes
+   focus/keyboard navigation modal, without introducing another UI tree. */
+.uv-unwrap-dialog{margin:auto;padding:0;color:#e8edf3;max-width:calc(100vw - 32px)}
+.uv-unwrap-dialog:not([open]){display:none}
+.uv-unwrap-dialog::backdrop{background:#090c11c9}
+.uv-unwrap-dialog .mesh-bake-controls{padding:10px 19px 14px}
+.uv-unwrap-dialog .mesh-bake-controls>p{font-size:12px;line-height:1.55;margin:9px 0}
+.uv-unwrap-dialog .mesh-bake-controls .subtle{color:#a6b0bd}
+.uv-unwrap-dialog .uv-warning{background:#433229;border:1px solid #75553d;border-radius:6px;color:#ffd2a9;padding:9px 11px}
+.uv-unwrap-dialog .mesh-bake-actions{background:#20252c;border-color:#404853;padding:13px 19px;gap:7px;flex-wrap:wrap}
+.uv-unwrap-dialog [hidden],#operation-cancel[hidden]{display:none!important}
+.operation-right{display:flex;align-items:center;gap:8px}
+#operation-cancel{pointer-events:auto}
+
+/* Compact independent delete controls on every editable stack row. */
+.row-delete{flex:0 0 19px!important;min-width:19px!important;width:19px;height:23px;padding:0!important;border:0!important;background:transparent!important;color:#8e99a7;opacity:.65}
+.row-delete:hover,.row-delete:focus-visible{color:#ff967f;opacity:1}
+.paint-correction-row{padding-left:42px}
+.paint-correction-row>peent-icon{width:15px;height:15px}

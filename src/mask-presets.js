@@ -1,9 +1,15 @@
+import {MASK_TYPES,isOrganicNoise,validMaskType} from './mask-types.js';
 // Curated mask recipes are independent of materials and use the same effect
 // representation as the existing per-material smart-mask stack.
 export const PRESET_STORAGE_KEY='peent3d.smart-mask-presets.v1';
-export const MASK_PRESET_CATEGORIES=['All','Wear','Weathering','Dirt','Surface','Curvature','My presets'];
+export const MASK_PRESET_CATEGORIES=['All','Wear','Weathering','Dirt','Surface','Curvature','Noise','My presets'];
 const fx=(mask,settings={},combine='multiply',opacity=1)=>({mask,combine,opacity,...settings});
 const builtins=[
+ ...MASK_TYPES.filter(([,id])=>isOrganicNoise(id)).map(([name,id])=>({
+  id:'noise-'+id,name,category:'Noise',description:'Object-space organic noise with editable scale, detail, warp and levels.',
+  tags:['organic','noise','grunge'],masks:[fx(id,{scale:id===17?4:2,noiseDetail:.6,noiseWarp:.45})]
+ })),
+ {id:'noise-cutout',name:'Organic Cutout',category:'Noise',description:'Warped clouds with an adjustable Levels modifier.',tags:['noise','levels'],masks:[fx(14,{scale:2.5}),fx(20,{levelMin:.36,levelMax:.74})]},
  {id:'wear-fine',name:'Fine Edge Abrasion',category:'Wear',description:'Tight convex edge abrasion with restrained breakup and clean sharp corners.',tags:['edges','metal','subtle'],masks:[fx(1,{edgeDistance:.018,angleThreshold:27,softness:.2,breakup:.24,breakupHardness:.8,breakupPosition:.73,breakupWidth:.35,aoProtect:.42,scale:5.5})]},
  {id:'wear-chipped',name:'Chipped Paint',category:'Wear',description:'Wide, visibly chipped edges, including damage all the way into the exposed edge core.',tags:['paint','damaged','edges'],masks:[fx(1,{edgeDistance:.068,angleThreshold:16,softness:.55,breakup:.86,breakupHardness:.78,breakupPosition:.88,breakupWidth:1.2,breakupScale:2.4,scale:4.6})]},
  {id:'wear-heavy',name:'Heavy Corner Wear',category:'Wear',description:'Broad worn corners with rough granular breakup and secondary fine edge abrasion.',tags:['corners','worn','aged'],masks:[fx(1,{edgeDistance:.095,angleThreshold:25,softness:.65,breakup:.65,breakupPosition:.85,breakupWidth:1.15,scale:3.1}),fx(1,{edgeDistance:.014,angleThreshold:36,softness:.15,breakup:.12,scale:7},'add',.55)]},
@@ -31,11 +37,11 @@ const allowedParameters=[
  'mask','combine','opacity','enabled','maskInvert','scale','seed','contrast','breakup','breakupScale',
  'breakupHardness','breakupPosition','breakupWidth','edgeDistance','angleThreshold','softness',
  'density','length','width','direction','gravity','cavity','aoProtect','topBias',
- 'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity'
+ 'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity','noiseType','noiseDetail','noiseWarp','noiseMin','noiseMax','levelMin','levelMax'
 ];
 const blends=new Set(['replace','multiply','add','subtract','max','min','screen','overlay','difference','darken','lighten']);
 function sanitizeMask(effect){
- if(!effect||!Number.isInteger(effect.mask)||effect.mask<0||effect.mask>13)return null;
+ if(!effect||!validMaskType(effect.mask))return null;
  const clean={mask:effect.mask,combine:blends.has(effect.combine)?effect.combine:'multiply',
   opacity:Number.isFinite(effect.opacity)?Math.min(1,Math.max(0,effect.opacity)):1,
   enabled:effect.enabled!==false};

@@ -1,3 +1,4 @@
+import {validMaskType} from './mask-types.js';
 // Portable, versioned material recipes. These store editable layer/mask settings,
 // not mesh-specific UV paint strokes or baked texture maps. Image fills travel
 // with the material (subject to the application's size limits).
@@ -7,7 +8,7 @@ export const MATERIAL_CATEGORIES=['All','Metal','Paint','Stone','Organic','Surfa
 const MASK_NUMBER=['mask','scale','seed','contrast','breakup','breakupScale','breakupHardness',
  'breakupPosition','breakupWidth','edgeDistance','angleThreshold','softness','density',
  'length','width','direction','gravity','cavity','aoProtect','topBias',
- 'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity','opacity'];
+ 'meanCurvatureRegion','meanCurvatureSmoothing','meanCurvatureCutoff','meanCurvatureIntensity','opacity','noiseType','noiseDetail','noiseWarp','noiseMin','noiseMax','levelMin','levelMax'];
 const LAYER_NUMBER=['roughness','metallic','height','opacity','scale','variation','seed'];
 const VALID_COMBINE=new Set(['multiply','add','subtract','replace','max','min','screen','overlay','difference','darken','lighten']);
 const VALID_PROJECTION=new Set(['triplanar','uv']);
@@ -30,13 +31,14 @@ export function serializeMaterialLayer(layer){
    color:layer.color,projection:VALID_PROJECTION.has(layer.projection)?layer.projection:'triplanar',
    visible:layer.visible!==false,blendMode:['normal','multiply','screen','overlay','add','subtract','darken','lighten'].includes(layer.blendMode)?layer.blendMode:'normal',
    imageData:layer.imageData||null,
+   ...(layer.paintMaskEnabled===false?{paintMaskEnabled:false}:{}),
    masks:[]
  };
  if(!numeric(layer,LAYER_NUMBER,item))return null;
  const effects=Array.isArray(layer.masks)?layer.masks:[layer];
  if(effects.length>16)return null;
  for(const mask of effects){
-   if(!Number.isInteger(mask.mask)||mask.mask<0||mask.mask>13)return null;
+   if(!validMaskType(mask.mask))return null;
    const clean={mask:mask.mask,enabled:mask.enabled!==false,
      combine:VALID_COMBINE.has(mask.combine)?mask.combine:'multiply',
      maskInvert:mask.maskInvert===true};

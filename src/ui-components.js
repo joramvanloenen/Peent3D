@@ -31,6 +31,7 @@ import upArrow from 'lucide-static/icons/arrow-up.svg?raw';
 import downArrow from 'lucide-static/icons/arrow-down.svg?raw';
 import mask from 'lucide-static/icons/square-dashed.svg?raw';
 import grid from 'lucide-static/icons/grid-2x2.svg?raw';
+import unwrap from 'lucide-static/icons/scan-line.svg?raw';
 import undo from 'lucide-static/icons/undo-2.svg?raw';
 import redo from 'lucide-static/icons/redo-2.svg?raw';
 import settings from 'lucide-static/icons/sliders-horizontal.svg?raw';
@@ -40,7 +41,7 @@ import grip from 'lucide-static/icons/grip-vertical.svg?raw';
 import panel from 'lucide-static/icons/panels-top-left.svg?raw';
 import check from 'lucide-static/icons/check.svg?raw';
 
-const icons={box,hand,brush,eraser,restore,pipette,frame,open,save,download,upload,layers,plus,copy,trash,down,right,eye,eyeOff,upArrow,downArrow,mask,grid,undo,redo,settings,x,image,grip,panel,check};
+const icons={box,hand,brush,eraser,restore,pipette,frame,open,save,download,upload,layers,plus,copy,trash,down,right,eye,eyeOff,upArrow,downArrow,mask,grid,unwrap,undo,redo,settings,x,image,grip,panel,check};
 class PeentIcon extends LitElement {
  static properties={name:{type:String}};
  createRenderRoot(){return this;}

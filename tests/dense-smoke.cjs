@@ -24,6 +24,7 @@ const {spawn}=require('node:child_process');
       lines.push('f '+a+'/'+a+' '+b+'/'+b+' '+(b+1)+'/'+(b+1)+' '+(a+1)+'/'+(a+1));
     }
     await page.locator('#mesh-file').setInputFiles({name:'dense-grid.obj',mimeType:'text/plain',buffer:Buffer.from(lines.join('\n'))});
+    await page.locator('#uv-keep').click({timeout:180000});
     await page.waitForFunction(()=>document.getElementById('operation-progress').hidden&&/^Mesh imported|^Import failed/.test(document.getElementById('status').textContent),null,{timeout:180000});
     assert.match(await page.locator('#status').innerText(),/^Mesh imported/);
     assert.match(await page.locator('#mesh-info').innerText(),/405,000 tris/);

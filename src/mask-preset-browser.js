@@ -1,3 +1,4 @@
+import {isModifier,remapLevels} from './mask-types.js';
 import {
  BUILTIN_MASK_PRESETS,MASK_PRESET_CATEGORIES,loadUserMaskPresets,writeUserMaskPresets,
  captureMaskPreset,instantiateMaskPreset
@@ -23,9 +24,27 @@ function noise(x,y,seed=0){
  return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;
 }
 const smooth=(low,high,x)=>{const t=clamp((x-low)/Math.max(.00001,high-low));return t*t*(3-2*t);};
+function organicPreview(x,y,seed,kind,e){
+ const warp=(e.noiseWarp??.45)*2.5,detail=e.noiseDetail??.55;
+ x+=warp*(noise(x*.5+7,y*.5,seed)-.5);
+ y+=warp*(noise(x*.5,y*.5+11,seed)-.5);
+ const n=noise(x,y,seed),f=(n+detail*.55*noise(x*2.03,y*2.03,seed+7)+detail*.25*noise(x*4.07,y*4.07,seed+23))/(1+detail*.8);
+ if(kind===1)return f;
+ if(kind===5)return .5+.5*Math.sin(x*2.9+y*.8+f*10);
+ if(kind===6)return 1-Math.abs(2*f-1);
+ let a=10,b=10;
+ for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+  const cx=Math.floor(x)+i,cy=Math.floor(y)+j;
+  const d=Math.hypot(cx+hash(cx,cy,seed)-x,cy+hash(cx,cy,seed+19)-y);
+  if(d<a){b=a;a=d;}else if(d<b)b=d;
+ }
+ if(kind===2)return clamp(a*.95);
+ if(kind===3)return 1-smooth(.02,.15,b-a);
+ return 1-smooth(.17,.6,a);
+}
 function sampleMask(e,x,y){
  const seed=Math.floor(e.seed||0),scale=Math.max(.35,e.scale||3);
- const n=noise(x*scale*7,y*scale*7,seed);
+ const n=remapLevels(e.noiseType?organicPreview(x*scale*7*(e.breakupScale??1),y*scale*7*(e.breakupScale??1),seed,e.noiseType,e):noise(x*scale*7,y*scale*7,seed),e.noiseMin??0,e.noiseMax??1);
  const gn=noise(x*scale*3+9,y*scale*3+13,seed);
  const outer=Math.min(x,1-x,y,1-y);
  const bevel=1-smooth(.01,Math.max(.05,(e.edgeDistance||.04)*3),outer);
@@ -66,12 +85,14 @@ function sampleMask(e,x,y){
   case 12:v=(1-smooth(.97,1,Math.sin(x*scale*54+y*14)))*
     smooth(.39,.8,hash(Math.floor(x*scale*12),Math.floor(y*scale*12),seed));break;
   case 13:v=smooth(.11,.8,bevel)*(e.meanCurvatureRegion===1?.4:1);break;
+  case 14:case 15:case 16:case 17:case 18:case 19:v=organicPreview(x*scale*5,y*scale*5,seed,e.mask-13,e);break;
  }
  const contrast=Number.isFinite(e.contrast)?e.contrast:1;
  v=clamp((v-.5)*contrast+.5);
  // Non-edge generators retain the previous preview pipeline.
  const breakup=e.mask===1?0:(e.breakup||0);
  if(breakup>0)v*=1-breakup*clamp(1-n);
+ v=remapLevels(v,e.levelMin??0,e.levelMax??1);
  if(e.maskInvert)v=1-v;
  return clamp(v);
 }
@@ -80,7 +101,9 @@ function compositePreview(masks,x,y){
  let first=true;
  for(const e of masks){
    if(e.enabled===false)continue;
-   const v=sampleMask(e,x,y),a=clamp(e.opacity??1);
+   const a=clamp(e.opacity??1);
+   if(isModifier(e.mask)){if(first&&masks.length===1)value=x;value=value*(1-a)+a*remapLevels(value,e.levelMin??0,e.levelMax??1);first=false;continue;}
+   const v=sampleMask(e,x,y);
    if(first){value=v*a;first=false;continue;}
    switch(e.combine){
     case 'replace':value=value*(1-a)+v*a;break;

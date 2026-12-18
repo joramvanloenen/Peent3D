@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost data: ws://127.0.0.1:5173; worker-src 'self' blob:; object-src 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost data: ws://127.0.0.1:5173; worker-src 'self' blob:; object-src 'none';" />
   <title>Peent3D</title>
 </head>
 <body>
@@ -17,6 +17,7 @@
    </div>
    <div class="top-actions project-actions">
      <wa-button id="btn-material-browser" appearance="plain" size="s"><peent-icon slot="start" name="layers"></peent-icon>Materials</wa-button>
+     <wa-button id="btn-auto-uv" appearance="plain" size="s" aria-label="Auto UV unwrap" title="Generate or replace UV islands"><peent-icon slot="start" name="unwrap"></peent-icon>Auto UV</wa-button>
      <wa-button id="btn-mesh-maps" appearance="plain" size="s"><peent-icon slot="start" name="grid"></peent-icon>Mesh maps</wa-button>
      <wa-button id="btn-export" class="primary" variant="brand" size="s"><peent-icon slot="start" name="download"></peent-icon>Export</wa-button>
    </div>
@@ -41,7 +42,7 @@
    <section class="stage" slot="start">
     <div class="view-header">
      <div class="view-tabs" role="group" aria-label="Viewport"><button id="tab-3d" class="selected"><peent-icon name="box"></peent-icon>3D</button><button id="tab-uv"><peent-icon name="grid"></peent-icon>2D / UV</button></div>
-     <div class="view-controls"><label><peent-icon name="eye"></peent-icon><select id="channel-view"><option value="material">Material</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Curvature (legacy)</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
+     <div class="view-controls"><label><peent-icon name="eye"></peent-icon><select id="channel-view"><option value="material">Material</option><option value="uvLayout">UV layout</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Curvature (legacy)</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
     </div>
     <div id="quick-toolbar" class="quick-toolbar"><div id="quick-material" class="quick-group"></div><div id="quick-brush" class="quick-group" hidden></div></div>
     <div id="viewport" class="viewport"><div id="brush-cursor" aria-hidden="true" hidden></div><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div></div>
@@ -86,8 +87,24 @@
      <div class="mesh-bake-actions"><wa-button id="mesh-bake-cancel" appearance="plain" size="s">Close</wa-button><wa-button id="btn-bake" class="primary" variant="brand" size="s"><peent-icon slot="start" name="grid"></peent-icon>Rebake mesh maps</wa-button></div>
     </section>
    </div>
+   <dialog id="uv-unwrap-dialog" class="mesh-bake-panel uv-unwrap-dialog" aria-labelledby="uv-dialog-title" aria-describedby="uv-dialog-summary">
+     <header class="mesh-bake-head">
+       <div><h2 id="uv-dialog-title">Mesh UVs</h2><p id="uv-dialog-mesh"></p></div>
+     </header>
+     <div class="mesh-bake-controls">
+       <p id="uv-dialog-summary"></p>
+       <div class="row"><label for="uv-padding">Island padding</label><select id="uv-padding"><option value="2">2 px</option><option value="4" selected>4 px · Default</option><option value="8">8 px</option><option value="16">16 px</option></select></div>
+       <p class="subtle" id="uv-dialog-resolution"></p>
+       <p id="uv-dialog-warning" class="uv-warning" hidden></p>
+     </div>
+     <footer class="mesh-bake-actions">
+       <wa-button id="uv-cancel" appearance="plain" size="s">Cancel</wa-button>
+       <wa-button id="uv-keep" appearance="outlined" size="s">Keep existing UVs</wa-button>
+       <wa-button id="uv-generate" variant="brand" size="s"><peent-icon slot="start" name="unwrap"></peent-icon>Auto unwrap</wa-button>
+     </footer>
+   </dialog>
    <section id="operation-progress" class="operation-progress" aria-label="Background operation" hidden>
-    <div class="operation-heading"><strong data-operation-title></strong><time data-operation-elapsed>0:00</time></div>
+    <div class="operation-heading"><strong data-operation-title></strong><div class="operation-right"><time data-operation-elapsed>0:00</time><wa-button id="operation-cancel" size="xs" appearance="plain" hidden>Cancel</wa-button></div></div>
     <div data-operation-detail class="operation-detail" role="status"></div>
     <div class="operation-track" role="progressbar" aria-label="Operation progress" aria-valuemin="0" aria-valuemax="100">
      <div data-operation-fill class="operation-fill"></div><div class="operation-activity" aria-hidden="true"></div>

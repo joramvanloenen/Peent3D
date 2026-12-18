@@ -1,6 +1,6 @@
 {
   "name": "peent3d",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "GPU-driven 3D material painter and mesh map baker for Windows",
   "type": "module",
   "scripts": {
@@ -8,25 +8,27 @@
     "web": "vite --host 127.0.0.1",
     "build": "vite build",
     "dist:win": "tauri build --bundles nsis",
-    "check": "node --check src/main.js && node --check src/desktop.js && node --check src/atlas.js && node --check src/spatial-tree.js && node --check src/ui-components.js && node --check src/ui-number.js && node --check src/color-picker.js && node --check src/mesh-jobs.js && node --check src/mesh-worker.js && node --check src/worker-client.js && node --check src/operation-progress.js && node --check src/gpu.js && node --check src/geometry.js && node --check src/obj-import.js && node --check src/compact-geometry.js && node --check src/edge.js && node --check src/curvature.js && node --check src/runoff.js && node --check src/seams.js && node --check src/uv-picking.js && node --check src/brush-presets.js && node --check src/material-library.js && node --check src/material-browser.js && node --check src/mask-presets.js && node --check src/mask-preset-browser.js",
+    "check": "node --check src/main.js && node --check src/desktop.js && node --check src/atlas.js && node --check src/spatial-tree.js && node --check src/ui-components.js && node --check src/ui-number.js && node --check src/color-picker.js && node --check src/mesh-jobs.js && node --check src/mesh-worker.js && node --check src/worker-client.js && node --check src/operation-progress.js && node --check src/gpu.js && node --check src/geometry.js && node --check src/obj-import.js && node --check src/compact-geometry.js && node --check src/edge.js && node --check src/curvature.js && node --check src/runoff.js && node --check src/seams.js && node --check src/uv-picking.js && node --check src/brush-presets.js && node --check src/material-library.js && node --check src/material-browser.js && node --check src/mask-presets.js && node --check src/mask-preset-browser.js && node --check src/mask-types.js && node --check src/uv-unwrap.js && node --check src/uv-worker.js",
     "test": "node --test tests/*.test.mjs",
     "tauri": "tauri",
     "test:ui": "node tests/smoke.cjs",
-    "test:dense-ui": "node tests/dense-smoke.cjs"
+    "test:dense-ui": "node tests/dense-smoke.cjs",
+    "test:features": "node tests/feature-smoke.cjs"
   },
   "dependencies": {
     "@awesome.me/webawesome": "3.16.0",
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2",
+    "@tauri-apps/plugin-fs": "^2",
     "fflate": "^0.8.2",
     "lit": "3.3.3",
     "lucide-static": "1.94.0",
     "three": "^0.181.0",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-dialog": "^2",
-    "@tauri-apps/plugin-fs": "^2"
+    "xatlas-wasm": "0.1.3"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2",
     "playwright-core": "^1.56.1",
-    "vite": "^7.1.0",
-    "@tauri-apps/cli": "^2"
+    "vite": "^7.1.0"
   }
 }

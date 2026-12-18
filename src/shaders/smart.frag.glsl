@@ -17,6 +17,13 @@ uniform int uInvert;
 uniform float uSeed;
 uniform float uScale;
 uniform float uContrast;
+uniform int uNoiseType;
+uniform float uNoiseDetail;
+uniform float uNoiseWarp;
+uniform float uNoiseMin;
+uniform float uNoiseMax;
+uniform float uLevelMin;
+uniform float uLevelMax;
 uniform float uBreakup;
 uniform float uBreakupHardness;
 uniform float uBreakupPosition;
@@ -56,6 +63,79 @@ float noise3(vec3 p,vec3 n){
  vec3 w=pow(abs(n),vec3(3.));
  w/=max(dot(w,vec3(1.)),.00001);
  return w.x*fbm(p.zy)+w.y*fbm(p.xz)+w.z*fbm(p.xy);
+}
+// Continuous object-space noise avoids seams and triplanar projection artifacts.
+float hash31(vec3 p){
+ p=fract(p*.1031);p+=dot(p,p.yzx+33.33);
+ return fract((p.x+p.y)*p.z);
+}
+vec3 hash33(vec3 p){
+ p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);
+ return fract((p.xxy+p.yxx)*p.zyx);
+}
+float valueNoise3(vec3 p){
+ vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(mix(hash31(i),hash31(i+vec3(1,0,0)),f.x),
+                mix(hash31(i+vec3(0,1,0)),hash31(i+vec3(1,1,0)),f.x),f.y),
+            mix(mix(hash31(i+vec3(0,0,1)),hash31(i+vec3(1,0,1)),f.x),
+                mix(hash31(i+vec3(0,1,1)),hash31(i+vec3(1,1,1)),f.x),f.y),f.z);
+}
+float fractal3(vec3 p,float detail,bool ridged){
+ float value=0.,weight=0.,amp=1.;
+ for(int i=0;i<4;i++){
+   float n=valueNoise3(p);
+   if(ridged)n=1.-abs(n*2.-1.);
+   value+=n*amp;weight+=amp;
+   p=vec3(p.y*.93+p.z*.37,p.z*.93-p.y*.37,p.x)*2.07+vec3(13.71,7.19,19.37);
+   amp*=mix(.24,.68,detail);
+ }
+ return value/max(weight,.0001);
+}
+vec2 nearestCells(vec3 p){
+ vec3 base=floor(p),local=fract(p);
+ float a=100.,b=100.;
+ for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+   vec3 cell=vec3(float(x),float(y),float(z));
+   vec3 d=cell+hash33(base+cell)*.82+.09-local;
+   float t=dot(d,d);
+   if(t<a){b=a;a=t;}else if(t<b)b=t;
+ }
+ return sqrt(vec2(a,b));
+}
+float remapLevels(float v,float a,float b){
+ float lo=clamp(min(a,b),0.,1.),hi=clamp(max(a,b),0.,1.);
+ return hi-lo<.00001?step(hi,v):clamp((v-lo)/(hi-lo),0.,1.);
+}
+float organicField(vec3 p,vec3 n,int kind){
+ if(kind==0)return noise3(p,n);
+ float detail=clamp(uNoiseDetail,0.,1.),warp=clamp(uNoiseWarp,0.,1.);
+ if(warp>.001){
+   vec3 offset=vec3(valueNoise3(p*.69+vec3(9.4,7.1,1.3)),
+     valueNoise3(p*.69+vec3(23.8,11.3,4.7)),valueNoise3(p*.69+vec3(5.1,31.9,17.2)));
+   p+=(offset-.5)*warp*2.7;
+ }
+ if(kind==1)return fractal3(p,detail,false); // warped clouds
+ if(kind==2){ // organic cell pockets and mottled interiors
+   vec2 f=nearestCells(p*.85);
+   return clamp((1.-smoothstep(.10,.99,f.x))*.73+fractal3(p*2.3,detail,false)*.27,0.,1.);
+ }
+ if(kind==3){ // irregular crackle and mineral veins
+   vec2 f=nearestCells(p);
+   float border=f.y-f.x;
+   float width=mix(.035,.22,detail);
+   return (1.-smoothstep(width*.25,width,border))*mix(.56,1.,valueNoise3(p*2.8));
+ }
+ if(kind==4){ // variably sized organic pits
+   vec2 f=nearestCells(p*1.7);
+   float radius=mix(.16,.42,valueNoise3(p*.7+11.));
+   float speck=1.-smoothstep(radius*.5,radius,f.x);
+   return clamp(speck*.86+valueNoise3(p*4.9)*.14*detail,0.,1.);
+ }
+ if(kind==5){ // flowing fibrous marble
+   float flow=fractal3(p*.65,detail,false);
+   return .5+.5*sin(p.x*3.1+p.y*.92+p.z*.57+flow*mix(3.,16.,warp));
+ }
+ return fractal3(p,detail,true); // multiscale ridges
 }
 float softEdge(float d,float width,float softness){
  float inner=width*(1.-clamp(softness,.01,.95));
@@ -202,7 +282,7 @@ void main(){
  }
  if(requiresHeight)height=clamp((p.y-uMin.y)/max(uSize.y,.0001),0.,1.);
  if(requiresNoise){
-   fine=noise3(p*max(.05,uScale)*max(.2,uBreakupScale)*6.+uSeed,n);
+   fine=remapLevels(organicField(p*max(.05,uScale)*max(.2,uBreakupScale)*6.+uSeed,n,uNoiseType),uNoiseMin,uNoiseMax);
    if(uMask==7||uMask==10||uMask==11)broad=noise3(p*max(.05,uScale)*1.2+uSeed,n);
  }
  if(uMask==8||uMask==9||uMask==10)vertical=runoffField(p,n);
@@ -228,6 +308,7 @@ void main(){
    float trapped=clamp(cavity*.60+concave*.28,0.,1.);
    result=clamp(up*(.65+.35*broad)+trapped*uCavity,0.,1.);
  }else if(uMask==12)result=scratches3(p,n);
+ else if(uMask>=14&&uMask<=19)result=organicField(p*max(.05,uScale)*1.5+uSeed,n,uMask-13);
  else if(uMask==13){
    vec3 scales=texture(uSignedMeanCurvature,vUv).rgb;
    float t=clamp(uMeanCurvatureSmoothing,0.,1.)*2.;
@@ -255,6 +336,7 @@ void main(){
      result*=mix(1.,smoothstep(.5-softness,.5+softness,fine),uBreakup);
    }
  }
+ result=remapLevels(result,uLevelMin,uLevelMax);
  // For edge-aware masks this parameter is a minimum real dihedral angle,
  // already applied when generating the 3D feature-distance atlas. For other
  // masks it limits surface tilt from object-space Y up (180° = unrestricted).
