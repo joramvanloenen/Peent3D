@@ -7,6 +7,8 @@ import seamStitchFrag from './shaders/seam-stitch.frag.glsl?raw';
 import maskBlendFrag from './shaders/mask-blend.frag.glsl?raw';
 import uvVert from './shaders/uv.vert.glsl?raw';
 import uvFrag from './shaders/uv.frag.glsl?raw';
+import featureEdgesFrag from './shaders/feature-edges.frag.glsl?raw';
+import featurePreviewFrag from './shaders/feature-preview.frag.glsl?raw';
 import quadVert from './shaders/quad.vert.glsl?raw';
 import rayFrag from './shaders/ray.frag.glsl?raw';
 import layerFrag from './shaders/layer.frag.glsl?raw';
@@ -20,8 +22,8 @@ import padFrag from './shaders/pad.frag.glsl?raw';
 
 const CHANNELS=['baseColor','roughness','metalness','height'];
 const BLEND_MODES=['normal','multiply','screen','overlay','add','subtract','darken','lighten'];
-const MESH_MAPS=['position','worldNormal','curvature','id','elevation','normal','opacity','signedMeanCurvature','triangleIndex','edges'];
-export const MAP_NAMES=['baseColor','roughness','metalness','normal','height','position','worldNormal','curvature','signedMeanCurvature','id','elevation','opacity','ao','bentNormal','thickness'];
+const MESH_MAPS=['position','worldNormal','curvature','id','elevation','normal','opacity','signedMeanCurvature','triangleIndex','geometricNormal'];
+export const MAP_NAMES=['baseColor','roughness','metalness','normal','height','position','worldNormal','curvature','signedMeanCurvature','id','elevation','opacity','ao','bentNormal','thickness','edgeAngles','cavity'];
 
 function target(size,type=THREE.HalfFloatType){
   const rt=new THREE.WebGLRenderTarget(size,size,{type,format:THREE.RGBAFormat,
@@ -159,6 +161,7 @@ export class PeentGPU {
     const geometry=result.geometry;
 
     this.uvBakeMaterial?.dispose();this.uvBakeMaterial=null;
+    this.featureEdgeMaterial?.dispose();this.featureEdgeMaterial=null;
     for(const rt of this.edgeMaps.values())rt.dispose();this.edgeMaps.clear();
     disposeTargets(this.maps);this.maps={};
     disposeTargets(this.composites);this.composites=[];
@@ -238,25 +241,29 @@ export class PeentGPU {
     // Cache a separate exact-distance map for each actual dihedral threshold.
     // The edge-distance field itself is sampled in object space and is UV seam safe.
     const resolution=interactive?Math.min(this.size,512):this.size;
-    const threshold=Math.round(Math.min(175,Math.max(0,angle)));
+    const threshold=Math.round(Math.min(180,Math.max(0,angle)));
     const key=threshold+':'+resolution;
     if(this.edgeMaps.has(key))return this.edgeMaps.get(key);
     const rt=target(resolution);
-    const mat=this.uvBakeMaterial;
-    mat.uniforms.uMode.value=9;
-    mat.uniforms.uAngleThreshold.value=threshold;
-    mat.uniforms.uUVTexel.value.set(1/resolution,1/resolution);
-    this._draw(mat,rt,this.uvScene);
-    const padded=this._padBakeMap(rt,2);
-    padded.texture.magFilter=THREE.NearestFilter;
-    this.edgeMaps.set(key,padded);
+    // Evaluate the 3D feature distance at the SAME padded surface/triangle
+    // sample used by every generator, rather than a second UV raster pass.
+    // The alpha component stores concave ANGLE, never coverage: do not pad
+    // this four-channel field with any alpha-dependent texture operation.
+    if(!this.featureEdgeMaterial)this.featureEdgeMaterial=shader(quadVert,featureEdgesFrag,{
+      uPosition:U(this.maps.position.texture),uTriangleIndex:U(this.maps.triangleIndex.texture),
+      uFeatureSegments:U(this.features.texture),uFeatureWidth:U(this.features.width),
+      uFeatureSegmentStart:U(this.features.segmentStart),uAngleThreshold:U(threshold)
+    });
+    this.featureEdgeMaterial.uniforms.uAngleThreshold.value=threshold;
+    this._draw(this.featureEdgeMaterial,rt);
+    this.edgeMaps.set(key,rt);
     // Bound persistent caches; a draggable angle control must not leak VRAM.
     if(this.edgeMaps.size>12){
       const protectedKey='0:'+this.size;
       const victim=[...this.edgeMaps.keys()].find(k=>k!==key&&k!==protectedKey);
       if(victim){this.edgeMaps.get(victim).dispose();this.edgeMaps.delete(victim);}
     }
-    return padded;
+    return rt;
   }
   _padBakeMap(source,passes=3){
     // A short nearest-valid expansion is required before half-resolution ray
@@ -309,34 +316,49 @@ export class PeentGPU {
     const bounds=this.model.geometry.boundingBox;
     const size=bounds.getSize(new THREE.Vector3());
     this.uvBakeMaterial=shader(uvVert,uvFrag,{
-      uMode:U(0),uMin:U(bounds.min.clone()),uSize:U(size),uUVTexel:U(new THREE.Vector2(1/this.size,1/this.size)),
-      uFeatureSegments:U(this.features.texture),
-      uFeatureWidth:U(this.features.width),
-      uFeatureSegmentStart:U(this.features.segmentStart),
-      uAngleThreshold:U(0)
+      uMode:U(0),uMin:U(bounds.min.clone()),uSize:U(size),uUVTexel:U(new THREE.Vector2())
     });
-    this.uvBakeMaterial.uniforms.uUVTexel.value.set(1/this.size,1/this.size);
-    for(let i=0;i<MESH_MAPS.length-1;i++){
+    const steps=MESH_MAPS.length+3;
+    for(let i=0;i<MESH_MAPS.length;i++){
       const name=MESH_MAPS[i];
       this.maps[name]=target(this.size);
       this.uvBakeMaterial.uniforms.uMode.value=i;
+      // Conservative coverage fills sub-pixel tips only. Draw exact UV
+      // triangles over it so expanded triangles never replace a valid
+      // surface sample with a neighbouring triangle's position or normal.
+      this.uvBakeMaterial.uniforms.uUVTexel.value.set(1/this.size,1/this.size);
       this._draw(this.uvBakeMaterial,this.maps[name],this.uvScene);
-      // Fill only invalid pixels (alpha=0), preserving every original texel.
-      // This ensures nearest and bilinear lookups near UV corners don't
-      // sample clear-black gutter values as if they were geometry.
+      this.uvBakeMaterial.uniforms.uUVTexel.value.set(0,0);
+      const oldAutoClear=this.renderer.autoClear;
+      try{
+        this.renderer.autoClear=false;
+        this._draw(this.uvBakeMaterial,this.maps[name],this.uvScene);
+      }finally{this.renderer.autoClear=oldAutoClear;}
       if(name!=='opacity')this.maps[name]=this._padBakeMap(this.maps[name],3);
       await this.waitForGPU();
-      onProgress('Rasterized '+name+' · '+(i+1)+'/'+MESH_MAPS.length,(i+1)/MESH_MAPS.length);
+      onProgress('Rasterized '+name+' · '+(i+1)+'/'+steps,(i+1)/steps);
       await new Promise(resolve=>setTimeout(resolve,0));
     }
     this.maps.edges=this._edgeMap(0,false);
     await this.waitForGPU();
-    onProgress('Rasterized feature edges · '+MESH_MAPS.length+'/'+MESH_MAPS.length,1);
+    onProgress('Measured geometric feature edges',(MESH_MAPS.length+1)/steps);
+    // Inspectable/exportable maps are conventional RGBA, separate from the
+    // internal distance+angle data (whose alpha channel is NOT coverage).
+    const preview=shader(quadVert,featurePreviewFrag,{
+      uPosition:U(this.maps.position.texture),uEdges:U(this.maps.edges.texture),uMode:U(0)
+    });
+    try{
+      for(const [i,name] of ['edgeAngles','cavity'].entries()){
+        this.maps[name]=target(this.size,THREE.UnsignedByteType);
+        preview.uniforms.uMode.value=i;this._draw(preview,this.maps[name]);
+        await this.waitForGPU();onProgress('Baked '+name,(MESH_MAPS.length+2+i)/steps);
+      }
+    }finally{preview.dispose();}
   }
   async _bakeRays(onProgress){
     const nodes=this.bvh.nodes,triangles=this.bvh.triangles;
     const mat=shader(quadVert,rayFrag,{
-      uPosition:U(this.maps.position.texture),uNormal:U(this.maps.worldNormal.texture),
+      uPosition:U(this.maps.position.texture),uNormal:U(this.maps.geometricNormal.texture),
       uNodes:U(nodes.texture),uTriangles:U(triangles.texture),
       uNodesWidth:U(nodes.width),uTrianglesWidth:U(triangles.width),
       uSamples:U(this.sampleCount),uMode:U(0),uDistance:U(this.rayDistance)
@@ -427,6 +449,7 @@ export class PeentGPU {
       disposeTargets(this.maps);this.maps={};
       for(const rt of this.edgeMaps.values())rt.dispose();this.edgeMaps.clear();
       this.uvBakeMaterial?.dispose();this.uvBakeMaterial=null;
+      this.featureEdgeMaterial?.dispose();this.featureEdgeMaterial=null;
       await this._bakeRaster((message,fraction)=>onProgress('GPU · '+message,.55+.15*fraction));
       await this._bakeRays((message,fraction)=>onProgress('GPU · '+message,.70+.22*fraction));
       onProgress('GPU · Building material layers',.92);
@@ -532,7 +555,7 @@ export class PeentGPU {
     const edgeAware=[1,2,9,10,11].includes(effect.mask);
     const e=edgeAware?this._edgeMap(effect.angleThreshold??20,width<this.size):this.maps.edges;
     const values={
-      uPosition:this.maps.position.texture,uNormal:this.maps.worldNormal.texture,
+      uPosition:this.maps.position.texture,uNormal:this.maps.geometricNormal.texture,
       uEdges:e.texture,uAO:this.maps.ao.texture,
       uThickness:this.maps.thickness.texture,uCurvature:this.maps.curvature.texture,
       uSignedMeanCurvature:this.maps.signedMeanCurvature.texture,
@@ -657,9 +680,13 @@ export class PeentGPU {
     // Bilinear sampling during the seam pass reconstructs both island sides
     // smoothly, without a nearest-neighbor step at the physical border.
     out.texture.magFilter=THREE.LinearFilter;out.texture.minFilter=THREE.LinearFilter;
-    if(enabled.some(effect=>effect.mask!==0)){
+    // Exact 3D feature/curvature fields require no UV-island blur. Blending
+    // them at UV cuts would itself introduce layout-dependent edge bands.
+    // Keep optional smoothing for purely ray-derived AO/thickness stacks.
+    if(enabled.some(effect=>effect.mask===3||effect.mask===6)&&
+       enabled.every(effect=>[0,3,6,20].includes(effect.mask))){
       this._stitchSmartMask(out,width);
-      yield 'Stitched mask seams';
+      yield 'Stitched ray-derived mask seams';
     }
     this.dirtySmart.delete(layer.id);
     return out;
@@ -848,6 +875,7 @@ export class PeentGPU {
       height:(this.interactive?null:this.padded.height?.texture)||last?.height?.texture,
       normal:this.padded.normal?.texture||this.normalResult?.texture,
       ao:this.maps.ao?.texture,curvature:this.maps.curvature?.texture,
+      edgeAngles:this.maps.edgeAngles?.texture,cavity:this.maps.cavity?.texture,
       signedMeanCurvature:this.maps.signedMeanCurvature?.texture,
       thickness:this.maps.thickness?.texture,position:this.maps.position?.texture,
       id:this.maps.id?.texture,worldNormal:this.maps.worldNormal?.texture,
@@ -1089,6 +1117,7 @@ export class PeentGPU {
       BaseColor:[this.padded.baseColor||last?.baseColor,1],Roughness:[this.padded.roughness||last?.roughness,2],
       Metallic:[this.padded.metalness||last?.metalness,2],Normal:[this.padded.normal||this.normalResult,0],
       Height:[this.padded.height||last?.height,2],AO:[this.maps.ao,2],
+      EdgeAngles:[this.maps.edgeAngles,0],Cavity:[this.maps.cavity,2],
       Curvature:[this.maps.curvature,2],SignedMeanCurvature:[this.maps.signedMeanCurvature,0],Position:[this.maps.position,3],
       WorldNormal:[this.maps.worldNormal,0],Thickness:[this.maps.thickness,2],
       BentNormal:[this.maps.bentNormal,0],ID:[this.maps.id,0],
@@ -1150,7 +1179,7 @@ export class PeentGPU {
   dispose(){
     this._running=false;this._resizer.disconnect();
     disposeTargets(this.maps);disposeTargets(this.composites);disposeTargets(this.padded);
-    this.features?.dispose();this.runoff?.dispose();this.uvSeams?.dispose();this.uvBakeMaterial?.dispose();
+    this.features?.dispose();this.runoff?.dispose();this.uvSeams?.dispose();this.uvBakeMaterial?.dispose();this.featureEdgeMaterial?.dispose();
     this.seamStitchMaterial?.dispose();this.seamCopyMaterial?.dispose();this.seamScratch?.dispose();
     for(const rt of this.edgeMaps.values())if(rt!==this.maps.edges)rt.dispose();this.edgeMaps.clear();
     for(const rt of this.effectMasks.values())rt.dispose();this.effectMasks.clear();

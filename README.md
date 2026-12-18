@@ -268,3 +268,15 @@ Brush sliders affect stamping and interpolation without forcing geometry-map reb
 - Direct delete controls on layers, paint masks, generators, Levels and painted corrections. Deleted paint resources and their undo entries are released; even the final layer can be removed. Add a new material or paint layer to start over.
 - The xatlas and xatlas-wasm MIT license notices are distributed in `THIRD_PARTY_NOTICES.txt`.
 - Tests: `npm test`, `npm run test:ui`, `npm run test:features` (after build and Playwright Chromium installation).
+
+
+## v0.8.1 — geometry-only edges and cavity
+
+The feature baker now uses the same canonical padded 3D position and triangle ID for every angle-dependent lookup. The four internal channels hold convex distance, concave distance, convex dihedral angle and concave dihedral angle; none of those channels is texture coverage. This fixes a padding bug that could overwrite legitimate edge values at island boundaries.
+
+- Convex and concave features are found on correctly wound, two-face manifold edges welded within a mesh. Coplanar triangulation, UV cuts, rendering-normal splits, open/degenerate/non-manifold edges, and nearby disconnected shells are not treated as creases.
+- Exact UV raster samples take priority over conservative tip coverage. Both curvature maps are geometry-derived; AO and thickness use geometric face normals with an object-space ray sampling phase.
+- **Edge angles** (red convex, green concave) visualizes the measured angle in a narrow physical band; **Geometric cavity** shows concave features only. Both are exportable. For editable widths and thresholds use the edge-wear or cavity smart generators.
+- Optional seam correction is restricted to matched smooth geometric edges and ray-derived maps; exact 3D edge and curvature fields are never blurred merely because a UV island ends.
+- Existing projects automatically bake with the improved geometry pipeline when opened. UVs must still be non-overlapping and have sufficient resolution and padding for distinct surfaces.
+- `npm run test:geometry-ui` checks actual GPU texels on split and continuous UV fixtures, in addition to the CPU topology and dense mesh regression tests.

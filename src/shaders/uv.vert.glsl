@@ -9,16 +9,12 @@ in float aCurvature;
 in vec3 aSignedMeanCurvature;
 in float aId;
 in float aTriangleId;
-in vec3 aEdgeAngles;
-in vec3 aEdgeAltitude;
-in vec3 aBarycentric;
+in vec3 aGeometricNormal;
 out vec3 vPosition;
 out vec3 vNormal;
 out float vCurvature;
 out vec3 vSignedMeanCurvature;
-out vec3 vAltitude;
-out vec3 vBarycentric;
-flat out vec3 vEdgeAngles;
+flat out vec3 vGeometricNormal;
 flat out int vId;
 flat out int vTriangleId;
 void main(){
@@ -28,9 +24,7 @@ void main(){
  vSignedMeanCurvature=aSignedMeanCurvature;
  vId=int(aId+.5);
  vTriangleId=int(round(aTriangleId));
- vEdgeAngles=aEdgeAngles;
- vAltitude=aEdgeAltitude;
- vBarycentric=aBarycentric;
+ vGeometricNormal=aGeometricNormal;
  // Expand each UV triangle at its raster boundary in pixel space. A plain
  // raster misses skinny tips and leaves isolated black holes near vertices.
  // The shared material UVs remain unchanged; this affects only mesh bakes.

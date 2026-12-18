@@ -65,9 +65,9 @@ export function transferBuffers(value){
   }
   visit(value);return [...buffers];
 }
-export const ANALYSIS_ATTRIBUTES=['aCurvature','aSignedMeanCurvature','aEdgeAngles','aEdgeAltitude','aBarycentric'];
+export const ANALYSIS_ATTRIBUTES=['aCurvature','aSignedMeanCurvature','aGeometricNormal','aEdgeAngles','aEdgeAltitude','aBarycentric'];
 export const BAKE_TASKS=[
-  {id:'analysis',label:'Curvature & topology',attributes:['position','normal','uv','aMeshId']},
+  {id:'analysis',label:'Curvature & topology',attributes:['position','uv','aMeshId']},
   {id:'features',label:'Feature edges',attributes:['position','aMeshId']},
   {id:'runoff',label:'Gravity-flow atlas',attributes:['position','aMeshId']},
   {id:'uvSeams',label:'UV seams',attributes:['position','uv','aMeshId']},

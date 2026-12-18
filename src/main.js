@@ -704,7 +704,7 @@ function renderProperties(){
  const seamToggle=document.createElement('input');seamToggle.type='checkbox';
  seamToggle.id='seam-fix-enabled';seamToggle.checked=gpu.seamFixEnabled;
  const seamLabel=document.createElement('label');seamLabel.htmlFor='seam-fix-enabled';
- seamLabel.textContent='Fix UV island seams in smart masks';
+ seamLabel.textContent='Correct smooth UV cuts in ray maps';
  seamRow.append(seamToggle,seamLabel);
  const updateSeams=()=>{
    for(let i=0;i<layers.length;i++)gpu.markDirty(i,{smart:true,effectChanged:false});
@@ -718,7 +718,7 @@ function renderProperties(){
    onChange:value=>{gpu.seamFixWidth=value;updateSeams();}
  }));
  const seamHint=document.createElement('p');seamHint.className='property-help';
- seamHint.textContent='Matches 3D-welded mesh edges across separate UV islands, then blends the final procedural mask across both sides. Different mesh objects are never joined.';
+ seamHint.textContent='Corrects small ray-map sampling differences across smooth, 3D-welded UV cuts. Geometric edge and curvature fields are never blurred across UV cuts.';
  seamRow.title=seamHint.textContent;
  const hint=document.createElement('p');hint.className='property-help';
  hint.textContent='Mask effects combine in listed order, then the painted mask is applied. Each generator has independent settings and can be reordered.';
@@ -1249,6 +1249,16 @@ initializeWorkspace();
 if(new URLSearchParams(location.search).get('smoke')==='1'){
   $('resolution').value='256';
   $('samples').value='8';
+  window.__peentReadBakedPixel=(name,u,v,threshold=null)=>{
+    const rt=name==='edges'&&threshold!==null?gpu._edgeMap(threshold):gpu.maps[name];
+    if(!rt)throw Error('Missing test map '+name);
+    const byte=rt.texture.type===THREE.UnsignedByteType;
+    const pixels=byte?new Uint8Array(4):new Uint16Array(4);
+    gpu.renderer.readRenderTargetPixels(rt,
+      Math.min(rt.width-1,Math.max(0,Math.floor(rt.width*u))),
+      Math.min(rt.height-1,Math.max(0,Math.floor(rt.height*v))),1,1,pixels);
+    return Array.from(pixels,byte?n=>n/255:THREE.DataUtils.fromHalfFloat);
+  };
 }
 gpu.setGeometry(createDemoMesh({deferAnalysis:true}));
 $('mesh-info').textContent=gpu.model.name+' · '+gpu.model.triangleCount.toLocaleString()+' tris';

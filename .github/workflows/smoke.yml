@@ -8,7 +8,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,6 +25,9 @@ jobs:
         timeout-minutes: 10
       - name: Verify Auto UV, organic noise, Levels and stack deletion
         run: npm run test:features
+        timeout-minutes: 10
+      - name: Read back cavity and angle maps on UV-seam fixtures
+        run: npm run test:geometry-ui
         timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui

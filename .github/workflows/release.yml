@@ -32,6 +32,9 @@ jobs:
       - name: Verify Auto UV, organic noise, Levels and stack deletion
         run: npm run test:features
         timeout-minutes: 10
+      - name: Read back cavity and angle maps on UV-seam fixtures
+        run: npm run test:geometry-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12
@@ -43,9 +46,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release
-          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.8.0_x64-portable.exe
+          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.8.1_x64-portable.exe
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe release/
-          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.8.0_x64-portable.exe) -PassThru
+          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.8.1_x64-portable.exe) -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "Tauri app exited early: $($app.ExitCode)" }
           Stop-Process -Id $app.Id -Force
@@ -53,11 +56,16 @@ jobs:
       - name: Publish direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.8.0-preview
+          tag_name: v0.8.1-preview
           target_commitish: main
-          name: Peent3D v0.8.0 — Auto UV, organic noise and Levels
+          name: Peent3D v0.8.1 — 3D geometry-only edge and cavity baking
           prerelease: true
           body: |
+            - Geometric edge and cavity baking uses mesh-local welded 3D positions, real signed face-to-face angles and connected surface components. UV splits, rendering-normal splits, coplanar diagonals and open or ambiguous edges are not creases.
+            - Fixed a GPU data-channel bug: the edge field stores a concave angle in alpha, not texture coverage. Angle fields are now sampled at the same valid 3D surface/triangle as the other mesh maps, never alpha-padded.
+            - Exact UV raster coverage overrides conservative fallback samples; actual geometric normals and object-space ray directions drive AO. Curvature uses welded geometry rather than imported shading normals.
+            - New Edge Angles (red convex, green concave) and Geometric Cavity maps can be previewed and exported. Geometric masks are not blurred across UV cuts; numerical seam correction only targets smooth, physically matched ray-derived surfaces.
+            - GPU pixel-readback regressions check a split flat plane, real positive/negative 90-degree creases, and the same crease with different UV packing.
             - Offline Auto UV unwrap using xatlas in a dedicated background worker. Keep authored UVs, generate new UVs or cancel on import; Auto UV is also available afterward.
             - Inspect packed UV islands before baking. Replacing UVs requires confirmation and clears UV-dependent baked maps and painted masks.
             - Six seamless object-space organic noise generators, also available as grunge breakup types; adjustable scale, seed, detail, warp, contrast and Min/Max.

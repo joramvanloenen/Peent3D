@@ -45,6 +45,11 @@ void main(){
   target+=inside.xy*inset;
   if(any(lessThan(target,vec2(0.)))||any(greaterThan(target,vec2(1.))))continue;
   if(texture(uPosition,target).a<.5)continue;
+  // Check the intended physically adjacent triangle before blending: a
+  // nearby packed UV island is not a valid counterpart.
+  vec3 partnerID=texture(uTriangleIndex,target).rgb;
+  int targetTriangle=int(partnerID.r+.5)+256*int(partnerID.g+.5)+65536*int(partnerID.b+.5);
+  if(targetTriangle!=int(round(inside.w)))continue;
   vec4 partnerTexel=texture(uSource,target);
   if(partnerTexel.a<.0001)continue;
   float partner=partnerTexel.r/partnerTexel.a;

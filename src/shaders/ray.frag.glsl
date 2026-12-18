@@ -69,14 +69,15 @@ float traceMesh(vec3 origin,vec3 dir,float limit){
  }
  return closest<limit ? closest : -1.;
 }
-float rand(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 void main(){
  vec4 p=texture(uPosition,vUv);
  if(p.a<.5){frag=vec4(0.);return;}
  vec3 n=normalize(texture(uNormal,vUv).rgb*2.-1.);
  vec3 t=normalize(cross(abs(n.y)<.95 ? vec3(0.,1.,0.) : vec3(1.,0.,0.),n));
  vec3 b=normalize(cross(n,t));
- float seed=rand(vUv*vec2(272.34,918.28));
+ // Identical 3D surfaces use the same ray directions after any UV repack.
+ // A slowly varying object-space phase avoids UV-dependent noisy seams.
+ float seed=fract(dot(p.xyz,vec3(.113,.173,.197))+.37);
  float occ=0.,thick=0.,thickN=0.;
  vec3 bent=vec3(0.);
  vec3 origin=p.xyz+n*.005;

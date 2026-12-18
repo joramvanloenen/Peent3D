@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import {floatAtlas,writeHeader} from './atlas.js';
 
 // A geometric UV seam is two triangle sides that share the same 3D edge on
-// the SAME mesh, but differ in UV coordinates. A hard normal / UV island split
-// is therefore stitched; a coplanar triangulation edge with identical UVs is
-// not. Physically close disconnected objects are never stitched.
+// the SAME mesh, but differ in UV coordinates. Only smooth geometric edges
+// are stitched; actual creases and disconnected objects are never blended.
 const PAIR_TOLERANCE=1e-5;
+const SMOOTH_SEAM_DOT=Math.cos(5*Math.PI/180);
 const key=(p,mesh)=>mesh+'|'+[p.x,p.y,p.z].map(v=>Math.round(v*100000)).join(',');
 const read=(attr,i,dimension=3)=>dimension===3
   ?new THREE.Vector3().fromBufferAttribute(attr,i)
@@ -39,7 +39,7 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=1638
    const uvArea=Math.abs(uvA.cross(uvB));
    const surfaceScale=Math.sqrt(Math.max(1e-12,cross.length())/Math.max(1e-12,uvArea));
    const face={vertices,coords,meshID:mesh?mesh.getX(t*3):0,
-     surfaceScale,seams:[]};
+     surfaceScale,normal:cross.normalize(),seams:[]};
    faces.push(face);
    for(let k=0;k<3;k++){
      const [a,b,opp]=EDGE_CORNERS[k],wa=vertices[a],wb=vertices[b];
@@ -49,7 +49,7 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=1638
        oppWorld:vertices[opp],meshID:face.meshID});
    }
  }
- let seams=0,nonManifold=0,degenerate=0;
+ let seams=0,nonManifold=0,degenerate=0,hardEdges=0;
  const links=[];
  for(const pair of edgePairs.values()){
    if(pair.length!==2){if(pair.length>2)nonManifold++;continue;}
@@ -60,6 +60,9 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=1638
    const sameUV=a.ua.distanceToSquared(targetA)<PAIR_TOLERANCE**2
      &&a.ub.distanceToSquared(targetB)<PAIR_TOLERANCE**2;
    if(sameUV)continue;
+   // Do not blend over a real geometric crease or malformed face. This is
+   // just a numerical correction for smooth UV cuts, not an edge detector.
+   if(faces[a.t].normal.dot(faces[b.t].normal)<SMOOTH_SEAM_DOT){hardEdges++;continue; }
    const push=(source,target)=>{
      const corresponding=source.wa.distanceToSquared(target.wa)<1e-8;
      const va=corresponding?target.ua:target.ub;
@@ -100,10 +103,10 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=1638
      vec(base,s.worldA.x,s.worldA.y,s.worldA.z,face.surfaceScale);
      vec(base+1,s.worldB.x,s.worldB.y,s.worldB.z,s.targetWorldAltitude);
      vec(base+2,s.targetA.x,s.targetA.y,s.targetB.x,s.targetB.y);
-     vec(base+3,s.targetInward.x,s.targetInward.y,s.targetUVAltitude,0);
+     vec(base+3,s.targetInward.x,s.targetInward.y,s.targetUVAltitude,s.targetTriangle);
    }
    cursor+=count*4;
  }
  return {...atlas,stats:{pairedEdges:seams,directionalLinks:links.length,
-     nonManifold,degenerate,triangleCount},links};
+     nonManifold,degenerate,hardEdges,triangleCount},links};
 }

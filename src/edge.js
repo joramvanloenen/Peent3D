@@ -9,6 +9,7 @@ function coordinateKey(position, index) {
   ].map(x=>Math.round(x*100000)).join(',');
 }
 export function classifyEdge(faceNormal, otherPoint, edgePoint, adjacentNormal) {
+  if(faceNormal.lengthSq()<.5||adjacentNormal.lengthSq()<.5)return 0;
   const angle = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(faceNormal.dot(adjacentNormal),-1,1)));
   if(angle<0.5)return 0;
   const orientation=faceNormal.dot(otherPoint.clone().sub(edgePoint));
@@ -26,17 +27,17 @@ export function classifyEdge(faceNormal, otherPoint, edgePoint, adjacentNormal) 
 export function addTopologyEdgeData(geometry) {
   const position=geometry.getAttribute('position');
   if(!position || position.count%3)throw Error('Nonindexed triangle geometry required');
-  const count=position.count/3;
+  const count=position.count/3,mesh=geometry.getAttribute('aMeshId');
   const faces=[];
   const edges=new Map();
   const p=(i)=>new THREE.Vector3().fromBufferAttribute(position,i);
-  const key=Array.from({length:position.count},(_,i)=>coordinateKey(position,i));
+  const key=Array.from({length:position.count},(_,i)=>(mesh?mesh.getX(i)+'|':'')+coordinateKey(position,i));
   const opposite=[[1,2],[2,0],[0,1]];
   for(let t=0;t<count;t++){
     const verts=[p(t*3),p(t*3+1),p(t*3+2)];
     const cross=verts[1].clone().sub(verts[0]).cross(verts[2].clone().sub(verts[0]));
     const twiceArea=cross.length();
-    const normal=twiceArea>EPS?cross.clone().divideScalar(twiceArea):new THREE.Vector3(0,1,0);
+    const normal=twiceArea>EPS?cross.clone().divideScalar(twiceArea):new THREE.Vector3();
     const face={verts,normal,altitude:[0,0,0],angles:[0,0,0]};
     faces.push(face);
     for(let e=0;e<3;e++){
@@ -45,39 +46,42 @@ export function addTopologyEdgeData(geometry) {
       face.altitude[e]=length>EPS?twiceArea/length:0;
       const ka=key[t*3+a],kb=key[t*3+b];
       const edgeKey=ka<kb?ka+'|'+kb:kb+'|'+ka;
+      if(twiceArea<=EPS||ka===kb)continue;
       if(!edges.has(edgeKey))edges.set(edgeKey,[]);
-      edges.get(edgeKey).push({triangle:t,opposite:e,third:verts[e]});
+      edges.get(edgeKey).push({triangle:t,opposite:e,third:verts[e],start:ka,end:kb});
     }
   }
   for(const shared of edges.values()){
-    if(shared.length<2)continue; // do not mistake open mesh boundaries for convex edges
-    for(const entry of shared){
+    // Two distinct faces with opposing edge traversal form a manifold edge.
+    // Open borders, degenerate faces and ambiguous/inconsistently wound welds
+    // are not physical convex/concave features.
+    if(shared.length!==2)continue;
+    const [a,b]=shared;
+    if(a.triangle===b.triangle||a.start!==b.end||a.end!==b.start)continue;
+    for(const [entry,other] of [[a,b],[b,a]]){
       const face=faces[entry.triangle];
       const edgePoint=face.verts[opposite[entry.opposite][0]];
-      let score=0;
-      for(const other of shared){
-        if(other===entry || other.triangle===entry.triangle)continue;
-        const value=classifyEdge(face.normal,other.third,edgePoint,faces[other.triangle].normal);
-        if(Math.abs(value)>Math.abs(score))score=value;
-      }
-      face.angles[entry.opposite]=score;
+      face.angles[entry.opposite]=classifyEdge(face.normal,other.third,edgePoint,faces[other.triangle].normal);
     }
   }
   const angleValues=new Float32Array(position.count*3);
   const altitudeValues=new Float32Array(position.count*3);
   const bary=new Float32Array(position.count*3);
+  const geometricNormals=new Float32Array(position.count*3);
   let convex=0,concave=0;
   for(let t=0;t<count;t++){
     const face=faces[t];
     for(let c=0;c<3;c++){
       const i=t*3+c;
       angleValues.set(face.angles,i*3);
+      geometricNormals.set(face.normal.lengthSq()>.5?[face.normal.x,face.normal.y,face.normal.z]:[0,1,0],i*3);
       altitudeValues.set(face.altitude,i*3);
       bary.set([+(c===0),+(c===1),+(c===2)],i*3);
     }
     convex+=face.angles.filter(x=>x>0.5).length;
     concave+=face.angles.filter(x=>x<-.5).length;
   }
+  geometry.setAttribute('aGeometricNormal',new THREE.BufferAttribute(geometricNormals,3));
   geometry.setAttribute('aEdgeAngles',new THREE.BufferAttribute(angleValues,3));
   geometry.setAttribute('aEdgeAltitude',new THREE.BufferAttribute(altitudeValues,3));
   geometry.setAttribute('aBarycentric',new THREE.BufferAttribute(bary,3));
@@ -100,20 +104,29 @@ export function buildEdgeNeighborhood(geometry,{maxDistance=.32,candidates=EDGE_
   const opposite=[[1,2],[2,0],[0,1]];
   for(let t=0;t<triCount;t++){
     const pts=[0,1,2].map(c=>new THREE.Vector3().fromBufferAttribute(pos,t*3+c));
-    const n=pts[1].clone().sub(pts[0]).cross(pts[2].clone().sub(pts[0])).normalize();
+    const n=pts[1].clone().sub(pts[0]).cross(pts[2].clone().sub(pts[0]));
+    if(n.length()>EPS)n.normalize();else n.set(0,0,0);
     const box=new THREE.Box3().setFromPoints(pts);
     triBounds.set([box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z],t*6);
     for(let k=0;k<3;k++){
       const [a,b]=opposite[k],aKey=keys[t*3+a],bKey=keys[t*3+b];
       const id=aKey<bKey?aKey+'~'+bKey:bKey+'~'+aKey;
+      if(n.lengthSq()<.5||aKey===bKey)continue;
       if(!edgeMap.has(id))edgeMap.set(id,[]);
-      edgeMap.get(id).push({t,n,opposite:pts[k],a:pts[a],b:pts[b]});
+      edgeMap.get(id).push({t,n,opposite:pts[k],a:pts[a],b:pts[b],start:aKey,end:bKey});
     }
   }
   const segments=[];
+  // Connected surface components keep a nearby, unrelated shell from
+  // receiving wear just because its 3D bounding box is close to an edge.
+  const parent=new Int32Array(triCount);
+  for(let t=0;t<triCount;t++)parent[t]=t;
+  function root(t){while(parent[t]!==t){parent[t]=parent[parent[t]];t=parent[t];}return t;}
   for(const shared of edgeMap.values()){
     if(shared.length!==2)continue; // open boundaries and non-manifold welds excluded
     const [a,b]=shared;
+    if(a.t===b.t||a.start!==b.end||a.end!==b.start)continue;
+    parent[root(a.t)]=root(b.t);
     const signed=classifyEdge(a.n,b.opposite,a.a,b.n);
     if(Math.abs(signed)<.5)continue;
     const box=new THREE.Box3().setFromPoints([a.a,a.b]);
@@ -122,6 +135,7 @@ export function buildEdgeNeighborhood(geometry,{maxDistance=.32,candidates=EDGE_
   // Search a bounded nearest-neighbor tree, rather than sorting every
   // feature in a coarse grid cell (quadratic on highly tessellated meshes).
   edgeMap.clear();keys.length=0;
+  for(const segment of segments)segment.component=root(segment.triangles[0]);
   const segmentBounds=new Float32Array(segments.length*6);
   const own=new Map();
   for(let i=0;i<segments.length;i++){
@@ -141,7 +155,7 @@ export function buildEdgeNeighborhood(geometry,{maxDistance=.32,candidates=EDGE_
   }
   const radius=(maxDistance+1e-4)**2;
   for(let t=0;segments.length&&t<triCount;t++){
-    const ownIDs=own.get(t)||[],meshId=mesh?mesh.getX(t*3):0;
+    const ownIDs=own.get(t)||[],meshId=mesh?mesh.getX(t*3):0,component=root(t);
     let count=0,top=0,truncated=false;
     for(const id of ownIDs){if(count>=candidates)break;ids[count]=id;distances[count++]=-1;}
     stack[top++]=0;
@@ -158,7 +172,7 @@ export function buildEdgeNeighborhood(geometry,{maxDistance=.32,candidates=EDGE_
       }
       for(let j=-l-1;j<-l-1+r;j++){
         const id=tree.order[j];
-        if(segments[id].meshId!==meshId||ownIDs.includes(id))continue;
+        if(segments[id].meshId!==meshId||segments[id].component!==component||ownIDs.includes(id))continue;
         const distance=gap(t,segmentBounds,id*6);
         if(distance>radius)continue;
         if(count===candidates){truncated=true;if(worseThan(distance,id,count-1))continue;}

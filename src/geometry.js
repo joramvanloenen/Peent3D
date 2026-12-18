@@ -195,8 +195,13 @@ export function prepareScene(root, name = 'Untitled', {deferAnalysis=false} = {}
 export function prepareBakeGeometry(result){
   if(result.analysisReady)return result;
   const g=result.geometry;
-  computeCurvature(g);
   const signedCurvatureStats=bakeSignedMeanCurvature(g);
+  // Preserve the legacy grayscale channel, but derive it from exactly the
+  // same welded geometric curvature as the signed map. Imported render
+  // normals, smoothing groups, materials and UV splits cannot affect it.
+  const signed=g.getAttribute('aSignedMeanCurvature'),legacy=new Float32Array(signed.count);
+  for(let i=0;i<signed.count;i++)legacy[i]=signed.getX(i);
+  g.setAttribute('aCurvature',new THREE.BufferAttribute(legacy,1));
   result.edgeStats=addTopologyEdgeData(g);
   result.uvOverlap=result.missingUVs?0:estimateUVOverlap(g);
   result.signedCurvatureStats={
@@ -205,39 +210,6 @@ export function prepareBakeGeometry(result){
   };
   result.analysisReady=true;
   return result;
-}
-
-function computeCurvature(g) {
-  const p = g.getAttribute('position');
-  const n = g.getAttribute('normal');
-  const verts = new Map(), keys = [];
-  const key = i => [p.getX(i),p.getY(i),p.getZ(i)].map(v=>Math.round(v*10000)).join(',');
-  for (let i=0;i<p.count;i++) {
-    const k=key(i); keys.push(k);
-    if(!verts.has(k)) verts.set(k,{p:new THREE.Vector3(p.getX(i),p.getY(i),p.getZ(i)), n:new THREE.Vector3(), neighbors:new Set(), curvature:0});
-    verts.get(k).n.add(new THREE.Vector3(n.getX(i),n.getY(i),n.getZ(i)));
-  }
-  for(let i=0;i<p.count;i+=3) for(let c=0;c<3;c++) {
-    const a=verts.get(keys[i+c]); a.neighbors.add(keys[i+(c+1)%3]); a.neighbors.add(keys[i+(c+2)%3]);
-  }
-  for(const v of verts.values()) v.n.normalize();
-  const d=new THREE.Vector3();
-  for(const v of verts.values()) {
-    let k=0, count=0;
-    for(const neighborKey of v.neighbors) {
-      const other=verts.get(neighborKey);
-      d.subVectors(other.p,v.p);
-      const len=d.lengthSq();
-      if(len<1e-10) continue;
-      // Convex sphere: neighboring points lie behind the tangent plane (negative dot).
-      k+=-d.dot(v.n)/len;
-      count++;
-    }
-    v.curvature=count ? Math.tanh((k/count)*0.30) : 0;
-  }
-  const values=new Float32Array(p.count);
-  for(let i=0;i<values.length;i++) values[i]=Math.max(0,Math.min(1,.5+verts.get(keys[i]).curvature));
-  g.setAttribute('aCurvature',new THREE.BufferAttribute(values,1));
 }
 
 export function buildBVH(geometry,{maxTextureSize=16384}={}) {
