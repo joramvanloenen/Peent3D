@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.11.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.12.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -316,3 +316,9 @@ Open **Brushes** in the top toolbar or the compact brush settings button next to
 - **Transfer:** flow, flow jitter, optional pen-pressure flow and stroke smoothing. Use the same authored tip on screen-projected and surface brushes, color layers and smart-mask corrections.
 - Settings are for grayscale mask coverage driving editable material layers, not per-pixel RGB painting. Photoshop ABR files and Photoshop-specific wet-paint/color-dynamics simulations are not implemented. Share custom brushes with the JSON library instead.
 - Run `npm run test:brush-ui` after building to exercise gallery persistence, preview, test pad, import/export, and pixel-readback of an imported asymmetric tip on the GPU.
+
+## v0.12.0 — HDRI environment lighting
+
+Use **Lighting** in the 3D Material viewport to select Studio softboxes, Overcast sky, Warm sunset, Classic lamps, or import your own **2:1 .hdr / .exr** equirectangular dome. Original custom files and current lighting settings are stored locally; remove domes via the picker.
+
+HDR/EXR decoding and linear-light downsampling run in a worker. Input is limited to 256 MiB and 40 million pixels (8K panoramas supported); runtime filtering uses up to a 2048px panorama and a GPU-prefiltered environment map. The model receives diffuse sky irradiance and roughness-dependent specular reflections, with adjustable skylight intensity, rotation, exposure, background visibility and blur. This is image-based PBR lighting, not ray-traced interreflection or a lightmap bake. Viewport lighting never modifies mesh maps, painted channels or exports.

@@ -38,6 +38,9 @@ jobs:
       - name: Verify authored brush tips, persistent gallery and painting
         run: npm run test:brush-ui
         timeout-minutes: 10
+      - name: Validate custom HDRI environment lighting and persistent dome library
+        run: npm run test:lighting-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12

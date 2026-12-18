@@ -45,7 +45,7 @@
    <section class="stage" slot="start">
     <div class="view-header">
      <div class="view-tabs" role="group" aria-label="Viewport"><button id="tab-3d" class="selected"><peent-icon name="box"></peent-icon>3D</button><button id="tab-uv"><peent-icon name="grid"></peent-icon>2D / UV</button></div>
-     <div class="view-controls"><label><peent-icon name="eye"></peent-icon><select id="channel-view"><option value="material">Material</option><option value="uvLayout">UV layout</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Geometric curvature</option><option value="edgeAngles">Edge angles · R convex / G concave</option><option value="cavity">Geometric cavity</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
+     <div class="view-controls"><button id="btn-lighting" class="view-lighting" title="HDRI environment lighting" aria-label="HDRI environment lighting">☀ Lighting</button><label><peent-icon name="eye"></peent-icon><select id="channel-view"><option value="material">Material</option><option value="uvLayout">UV layout</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Geometric curvature</option><option value="edgeAngles">Edge angles · R convex / G concave</option><option value="cavity">Geometric cavity</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
     </div>
     <div id="quick-toolbar" class="quick-toolbar"><div id="quick-material" class="quick-group"></div><div id="quick-brush" class="quick-group" hidden></div></div>
     <div id="viewport" class="viewport"><div id="brush-cursor" aria-hidden="true" hidden></div><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div></div>
@@ -90,6 +90,25 @@
      <div class="mesh-bake-actions"><wa-button id="mesh-bake-cancel" appearance="plain" size="s">Close</wa-button><wa-button id="btn-bake" class="primary" variant="brand" size="s"><peent-icon slot="start" name="grid"></peent-icon>Rebake mesh maps</wa-button></div>
     </section>
    </div>
+   <dialog id="lighting-dialog" aria-labelledby="lighting-title">
+     <header class="lighting-head"><h2 id="lighting-title">Environment lighting</h2><button id="lighting-close" aria-label="Close lighting settings">✕</button></header>
+     <div class="lighting-body">
+       <label for="lighting-source">HDRI dome</label>
+       <select id="lighting-source"></select>
+       <div class="lighting-actions"><button id="lighting-import">+ Import HDR / EXR</button><button id="lighting-remove" title="Remove custom dome" aria-label="Remove custom dome">Remove</button></div>
+       <input id="lighting-file" type="file" accept=".hdr,.exr" hidden>
+       <div class="lighting-sliders">
+         <label for="lighting-intensity">Skylight</label><input id="lighting-intensity" type="range" min="0" max="4" step=".05"><output id="lighting-intensity-value"></output>
+         <label for="lighting-rotation">Rotation</label><input id="lighting-rotation" type="range" min="-180" max="180" step="1"><output id="lighting-rotation-value"></output>
+         <label for="lighting-exposure">Exposure</label><input id="lighting-exposure" type="range" min="0" max="3" step=".05"><output id="lighting-exposure-value"></output>
+         <label for="lighting-blur">Dome blur</label><input id="lighting-blur" type="range" min="0" max="1" step=".05"><output id="lighting-blur-value"></output>
+       </div>
+       <div class="lighting-actions"><label class="lighting-toggle"><input id="lighting-visible" type="checkbox"> Show HDRI background</label><button id="lighting-reset">Reset</button></div>
+       <progress id="lighting-progress" hidden aria-label="Loading HDRI"></progress>
+       <div id="lighting-message" role="status" aria-live="polite"></div>
+       <p class="subtle">2:1 HDR / EXR panoramas · viewport lighting only</p>
+     </div>
+   </dialog>
    <dialog id="uv-unwrap-dialog" class="mesh-bake-panel uv-unwrap-dialog" aria-labelledby="uv-dialog-title" aria-describedby="uv-dialog-summary">
      <header class="mesh-bake-head">
        <div><h2 id="uv-dialog-title">Mesh UVs</h2><p id="uv-dialog-mesh"></p></div>

@@ -44,6 +44,9 @@ jobs:
       - name: Verify authored brush tips, persistent gallery and painting
         run: npm run test:brush-ui
         timeout-minutes: 10
+      - name: Validate custom HDRI environment lighting and persistent dome library
+        run: npm run test:lighting-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12
@@ -55,9 +58,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release
-          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.11.0_x64-portable.exe
+          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.12.0_x64-portable.exe
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe release/
-          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.11.0_x64-portable.exe) -PassThru
+          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.12.0_x64-portable.exe) -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "Tauri app exited early: $($app.ExitCode)" }
           Stop-Process -Id $app.Id -Force
@@ -65,11 +68,14 @@ jobs:
       - name: Publish direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.11.0-preview
+          tag_name: v0.12.0-preview
           target_commitish: ${{ github.sha }}
-          name: Peent3D v0.11.0 — Brush workshop and custom presets
+          name: Peent3D v0.12.0 — HDRI environment lighting
           prerelease: true
           body: |
+            - HDRI image-based environment lighting in the 3D PBR material view, including diffuse skylight and roughness-dependent reflections. Choose Studio, Overcast, Sunset or Classic lamps.
+            - Import custom equirectangular Radiance HDR or OpenEXR files. Decode in a background worker; filter linear radiance to a maximum 2048px panorama for GPU lighting. Local dome library and settings persist between sessions.
+            - Compact lighting controls for intensity, rotation, exposure, visible HDRI dome and blur. Changes are viewport-only; baked mesh maps and exported textures remain unchanged.
             - Brush workshop with nine built-in presets, searchable custom gallery, live stroke and tip previews, interactive test canvas, naming, saving, updating and deleting presets. Import/export shareable Peent3D brush libraries in JSON.
             - Author tips from procedural shapes or imported grayscale/alpha images; adjust roundness, angle, hardness, spacing, size/angle/roundness jitter, pen pressure, flip jitter, count/scatter on one or both axes, texture patterns, dual tips, flow and smoothing.
             - The exact generated tip mask and per-dab dynamics drive the GPU painter in screen and surface modes, including layer masks, color layers, erasing and smart-mask restoration. Custom presets persist locally between launches.

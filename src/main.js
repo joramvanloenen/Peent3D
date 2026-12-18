@@ -19,6 +19,7 @@ import {createColorPicker} from './color-picker.js';
 import {spacedDabs,strokePressure,screenBrushHit} from './brush-presets.js';
 import {BUILTIN_BRUSHES,normalizeBrush,expandBrushDabs} from './brush-authoring.js';
 import {createBrushWorkshop} from './brush-workshop.js';
+import {createLightingPanel} from './lighting-panel.js';
 
 const $=id=>document.getElementById(id);
 const maskDescription={
@@ -186,6 +187,8 @@ try{
  $('gpu-info').textContent='GPU · '+gpu.gpuName;
 }catch(error){$('viewport').textContent='GPU initialization failed: '+error.message;throw error;}
 gpu.layers=layers;
+const lighting=createLightingPanel(gpu);
+$('btn-lighting').onclick=()=>{if(!busy){if(painting)stop();lighting.open();}};
 const screenProjectionAvailable=gpu.renderer.extensions.has('EXT_color_buffer_float');
 let brushProjection=screenProjectionAvailable?'screen':'surface';
 const brushWorkshop=createBrushWorkshop({getCurrent:workingBrush,onApply:recipe=>{if(!['paint','erase','restore'].includes(tool))setTool('paint',false);applyBrushRecipe(recipe);},onLibraryChange:()=>{brushRevision++;renderQuickToolbar();},onStatus:status,saveFile:writeFile});
@@ -292,6 +295,7 @@ function refreshPreview(){
  gpu.selectedLayerId=selected;
  gpu.selectedMaskId=selectedMaskId;
  gpu.selectView(uvTab?'uv':'3d',$('channel-view').value);
+ $('btn-lighting').disabled=uvTab||$('channel-view').value!=='material';
  gpu.controls.enabled=(tool==='orbit'||temporaryOrbit)&&!uvTab;
 }
 function button(text,click,className=''){
@@ -1299,7 +1303,7 @@ window.addEventListener('blur',()=>{if(painting)stop();temporaryNavigation(false
 canvas.addEventListener('pointerdown',e=>{if(e.altKey&&!busy&&!uvTab)temporaryNavigation(true);},true);
 canvas.addEventListener('pointerup',e=>{if(!e.altKey)temporaryNavigation(false);});
 window.addEventListener('keydown',e=>{
-  if(busy||brushWorkshop.isOpen)return;
+  if(busy||brushWorkshop.isOpen||lighting.isOpen)return;
   if(e.key==='Alt'&&!e.ctrlKey){e.preventDefault();temporaryNavigation(true);return;}
   if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement||colorPicker.isOpen)return;
   if(e.ctrlKey&&e.key.toLowerCase()==='z'){
@@ -1335,6 +1339,13 @@ initializeWorkspace();
 if(new URLSearchParams(location.search).get('smoke')==='1'){
   $('resolution').value='256';
   $('samples').value='8';
+  window.__peentLightingState=()=>({source:gpu.lightingSettings?.source,intensity:gpu.scene.environmentIntensity,rotation:gpu.scene.environmentRotation.y,background:!!gpu.scene.background,environment:!!gpu.scene.environment,classic:gpu.classicLights.some(l=>l.visible),exposure:gpu.renderer.toneMappingExposure});
+  window.__peentViewportPixels=()=>{
+    gpu._renderView();const gl=gpu.renderer.getContext(),w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+    const pixels=new Uint8Array(4*5);
+    for(let i=0;i<5;i++)gl.readPixels(Math.floor(w/2+(i-2)*w*.04),Math.floor(h/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels.subarray(i*4,i*4+4));
+    return Array.from(pixels);
+  };
   window.__peentTestCamera=(position,target=[0,0,0])=>{
     gpu.camera.position.fromArray(position);gpu.controls.target.fromArray(target);gpu.controls.update();
     gpu.camera.updateMatrixWorld(true);gpu._needsRender=true;
@@ -1365,4 +1376,6 @@ if(new URLSearchParams(location.search).get('smoke')==='1'){
 }
 gpu.setGeometry(createDemoMesh({deferAnalysis:true}));
 $('mesh-info').textContent=gpu.model.name+' · '+gpu.model.triangleCount.toLocaleString()+' tris';
-bake();
+// Restore the local sky before initial mesh-map GPU work starts.
+beginOperation('Environment lighting','Loading viewport lighting…');
+lighting.initialize().catch(error=>console.warn('Lighting initialization:',error)).finally(()=>{endOperation();bake();});

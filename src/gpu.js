@@ -68,9 +68,10 @@ export class PeentGPU {
     this.controls.minDistance=.7;
     this.controls.maxDistance=22;
     this.controls.target.set(0,0,0);
-    this.scene.add(new THREE.HemisphereLight(0xcad8ec,0x28313c,2.2));
+    const hemi=new THREE.HemisphereLight(0xcad8ec,0x28313c,2.2);this.scene.add(hemi);
     const key=new THREE.DirectionalLight(0xffedd9,3.0);key.position.set(3,6,4);this.scene.add(key);
     const fill=new THREE.DirectionalLight(0x9bcade,1.3);fill.position.set(-5,2,-3);this.scene.add(fill);
+    this.classicLights=[hemi,key,fill];this.environmentTarget=null;this.lightingSettings=null;
     this.grid=new THREE.GridHelper(8,16,0x3b3b3b,0x303030);
     this.scene.add(this.grid);
     this.previewMaterial=new THREE.MeshStandardMaterial({color:0xffffff,metalness:0,roughness:.65,side:THREE.DoubleSide});
@@ -113,6 +114,40 @@ export class PeentGPU {
     this._resizer.observe(element);
     this._running=true;
     this._animate();
+  }
+  setEnvironment(dome){
+    let target=null;
+    if(dome){
+      const texture=new THREE.DataTexture(dome.data,dome.width,dome.height,THREE.RGBAFormat,THREE.HalfFloatType);
+      texture.colorSpace=THREE.LinearSRGBColorSpace;texture.mapping=THREE.EquirectangularReflectionMapping;
+      texture.flipY=dome.flipY;texture.minFilter=texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;
+      const generator=new THREE.PMREMGenerator(this.renderer);
+      try{target=generator.fromEquirectangular(texture);}
+      finally{texture.dispose();generator.dispose();}
+    }
+    const previous=this.environmentTarget;
+    this.environmentTarget=target;
+    this.scene.environment=target?.texture||null;
+    this.scene.background=null;
+    for(const light of this.classicLights)light.visible=!target;
+    if(this.lightingSettings)this.setLightingSettings(this.lightingSettings);
+    previous?.dispose();
+    this._needsRender=true;
+  }
+  setLightingSettings(settings){
+    this.lightingSettings={...settings};
+    this.scene.environmentIntensity=settings.intensity;
+    this.scene.environmentRotation.set(0,THREE.MathUtils.degToRad(settings.rotation),0);
+    this.scene.backgroundRotation.copy(this.scene.environmentRotation);
+    this.scene.backgroundIntensity=settings.intensity;
+    this.scene.backgroundBlurriness=settings.blur;
+    this.renderer.toneMappingExposure=settings.exposure;
+    for(const light of this.classicLights)light.visible=!this.environmentTarget;
+    this.updateDomeVisibility();
+    this._needsRender=true;
+  }
+  updateDomeVisibility(){
+    this.scene.background=this.view==='3d'&&this.channel==='material'&&this.lightingSettings?.visible?this.environmentTarget?.texture||null:null;
   }
   resize(){
     const w=Math.max(16,this.element.clientWidth),h=Math.max(16,this.element.clientHeight);
@@ -903,12 +938,12 @@ export class PeentGPU {
   selectView(view,channel){
     this._needsRender=true;
     this.view=view;
-    this.channel=channel;
+    this.channel=channel;this.updateDomeVisibility();
     this.controls.enabled=view==='3d';
     if(view==='3d' && this.mesh){
       if(channel==='material')this.mesh.material=this.previewMaterial;
       else{
-        if(!this.channelMaterial)this.channelMaterial=new THREE.MeshBasicMaterial({side:THREE.DoubleSide});
+        if(!this.channelMaterial)this.channelMaterial=new THREE.MeshBasicMaterial({side:THREE.DoubleSide,toneMapped:false});
         const next=this.getPreviewTexture();
         if(Boolean(this.channelMaterial.map)!==Boolean(next))this.channelMaterial.needsUpdate=true;
         this.channelMaterial.map=next;

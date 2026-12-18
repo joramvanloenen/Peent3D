@@ -345,3 +345,24 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .brush-test-header{display:flex;justify-content:space-between;align-items:center;color:#aab4bf;font-size:11px}
 .brush-test-header button{height:24px;padding:0 10px}
 .brush-test-canvas{display:block;width:100%;height:100%;min-height:50px;flex:1;background:#171b20;border:1px solid #3e4650;border-radius:5px;touch-action:none;cursor:crosshair}
+
+/* Compact lighting inspector, positioned away from the center of the model. */
+.view-controls .view-lighting{height:27px;padding:0 9px;white-space:nowrap;font-size:12px}
+#lighting-dialog{position:fixed;inset:100px 24px auto auto;margin:0;width:310px;max-width:calc(100vw - 32px);max-height:calc(100vh - 120px);overflow:auto;padding:0;background:#252b32;color:#e8edf3;border:1px solid #4b5563;border-radius:8px;box-shadow:0 14px 45px #0009}
+#lighting-dialog::backdrop{background:#0002}
+.lighting-head{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid #404853}
+.lighting-head h2{font-size:13px;font-weight:600;margin:0}
+.lighting-body{padding:10px 12px;display:grid;gap:8px;font-size:11px}
+.lighting-body select{width:100%;height:28px;min-width:0}
+.lighting-actions{display:flex;align-items:center;gap:6px;justify-content:space-between}
+.lighting-body button,.lighting-head button{height:26px;padding:0 8px;font-size:11px}
+.lighting-sliders{display:grid;grid-template-columns:58px minmax(0,1fr) 44px;align-items:center;gap:8px 7px;margin:6px 0}
+.lighting-sliders input{width:100%;min-width:0;margin:0}
+.lighting-sliders output{font-variant-numeric:tabular-nums;text-align:right;color:#bec8d2}
+.lighting-toggle{display:flex;gap:5px;align-items:center;white-space:nowrap}
+#lighting-message{min-height:14px;color:#c4cbd3;overflow-wrap:anywhere}
+#lighting-progress{width:100%;height:4px;accent-color:var(--accent,#f28a45)}
+#lighting-dialog [hidden]{display:none!important}
+.lighting-body .subtle{margin:0;font-size:10px}
+.view-controls{display:flex;align-items:center;gap:8px;min-width:0}
+.lighting-sliders input{accent-color:var(--accent,#f28a45)}
