@@ -2,7 +2,16 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **low-poly meshes**. It runs as an Electron desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.4.2 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.5.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+
+## What's new in v0.5.0 — Compact painting workspace
+
+- Compact workspace with a larger viewport, smaller layer rows, and context-aware **Material**, **Generators**, and **Paint** properties. Selecting a material, its painted mask, or a generator shows the relevant controls. Bake settings remain in their own dialog.
+- **Color wheel:** HSV hue ring, saturation/value square, hexadecimal input, recent colors, native color picker and an eyedropper (**I**) that samples the composited unlit base color from the model or UV view into the independent next-paint color (or the selected material when opened from its color picker).
+- **Paint color:** pick the next paint color and use **+ Paint color** to create a new material layer at the top of the stack with an empty black mask. Paint to reveal its color and PBR values, erase to conceal. Changing that layer's color recolors all its strokes non-destructively; create a new color layer for another hue. This is not a per-pixel RGB brush or a flattened color texture.
+- Brush preset, size, hardness, flow, grayscale mask value and undo/redo stay immediately above the viewport when painting. Spacing, grain and jitter appear in the Paint inspector. The 3D brush circle is an approximate projected size guide, not a per-surface projection.
+- **Alt + drag** temporarily orbits without leaving the brush. **[ / ]** resize, **X** swaps brush/eraser, **B / E / R** paint/erase/restore, **V** view, **I** sample, **C** color wheel, **N** new color layer; **Alt-click** a layer mask or generator row to toggle isolated mask preview. GPU brush dabs interpolate between frame-paced pointer samples.
+- The background dense-import and mesh-map baking improvements remain unchanged.
 
 ## What's new in v0.4.2 — Dense mesh imports
 
@@ -70,7 +79,7 @@
 
 - No high-to-low poly projection, cages or skew correction (intentionally excluded).
 - No high-poly-derived tangent-space normal or displacement details. **The geometry normal baker returns flat tangent normals**; painted height generates an approximate tangent-space normal texture.
-- No UDIM/multiple texture sets, complete multichannel PBR texture imports (color image only), layer folders, shader graphs, clone/stencil/decals, symmetry, sophisticated brush dynamics, layer undo, paint-stroke undo, or layer-to-layer anchor references.
+- No UDIM/multiple texture sets, complete multichannel PBR texture imports (color image only), layer folders, shader graphs, clone/stencil/decals, symmetry, sophisticated brush dynamics, layer undo, per-pixel RGB paint layers, or layer-to-layer anchor references.
 - Curvature is a **vertex-neighborhood approximation**, not a high-resolution multi-scale curvature baker. Accurate convex/concave hard-edge masks now use **topology-based angle/distance baking**, not this approximate curvature field.
 - AO/bent normal and thickness are GPU mesh-ray queries calculated at half map resolution, then sampled smoothly. The limited sample count and ray distance make them **local approximations**.
 - Weathering, scratches and leaking are **procedural approximations** informed by normal, edge and AO maps, rather than a physical exposure/erosion simulation. Review real-world assets and tune parameters for each model.
@@ -229,6 +238,6 @@ Some imported meshes have very narrow UV triangles or split UV islands, so a tra
 
 ## Working with editable smart masks
 
-Select a material and expand it in **Layers & Masks**. Click **Painted layer mask** to paint the visibility of the entire material, or click any individual smart-mask generator to paint corrections only into that generator. Choose B/paint (white), E/erase (black), or R/Restore Generated. The underlying procedural generator remains live: sliders, angle thresholds, blend modes and baked geometry maps are independent of brush strokes. **Clear corrections** discards your painting and returns to the pure procedural mask; **Mask black** and **Mask white** override it with a solid painted mask. **Undo brush** / **Redo** or Ctrl+Z/Ctrl+Shift+Z step through recent strokes.
+Select a material and expand it in **Layers & Masks**. Click **Paint mask** to paint the visibility of the entire material, or select an individual smart-mask generator and switch to **Paint** to paint corrections only into that generator. Choose B/paint (white), E/erase (black), or R/Restore Generated. The underlying procedural generator remains live: sliders, angle thresholds, blend modes and baked geometry maps are independent of brush strokes. **Clear corrections** discards your painting and returns to the pure procedural mask; **Mask black** and **Mask white** override it with a solid painted mask. **Undo brush** / **Redo** or Ctrl+Z/Ctrl+Shift+Z step through recent strokes.
 
 Brush sliders affect stamping and interpolation without forcing geometry-map rebakes. UV painting uses a triangle spatial grid; multi-dab brush passes reuse shader materials and 8-bit paint render targets, and all four PBR channels share the cached per-layer smart mask. Effects still recomposite on paint changes but baked AO, signed curvature, edge-distance, and runoff fields remain cached.

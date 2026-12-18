@@ -34,13 +34,18 @@ jobs:
       - name: Publish GitHub release with direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.2-preview
+          tag_name: v0.5.0-preview
           target_commitish: main
-          name: Peent3D v0.4.2 — Fast dense mesh import
+          name: Peent3D v0.5.0 — Compact painting workspace
           prerelease: true
           body: |
-            Peent3D v0.4.2 — fast dense mesh imports, compact indexed geometry and responsive background baking.
+            Peent3D v0.5.0 — a focused painting workspace with contextual settings, faster brush access and non-destructive color painting.
 
+            - Compact, original charcoal/steel workspace and contextual Material, Generators and Paint panels.
+            - HSV color wheel, saturation/value pad, hex values, recent colors, system picker and an unlit model/UV base-color eyedropper.
+            - Quick brush presets, size, hardness, flow, grayscale mask value and stroke history above the viewport. One-click Paint color creates an editable material layer with a black mask.
+            - Alt-drag for temporary orbit, [ / ] to resize, X to swap brush and eraser, I to sample, C for color, N for a new paint layer; Alt-click masks to isolate their preview and use the approximate brush-size cursor in 3D.
+            - Coalesce high-rate pointer events into frame-paced picking and retain interpolated GPU brush dabs.
             - Indexed, typed-array OBJ parser avoids expanding every face during import; GLB and embedded GLTF retain their shared vertices.
             - Bake-only geometry is prepared lazily in a worker. The viewport redraws on demand, and compact projects preserve indices.
             - Dense import retains all triangles; existing low-poly mesh-map atlas limits remain and are checked before baking.
@@ -62,6 +67,6 @@ jobs:
 
             Download a portable EXE or Setup installer below under Assets.
           files: |
-            release/Peent3D Setup 0.4.2.exe
-            release/Peent3D 0.4.2.exe
+            release/Peent3D Setup 0.5.0.exe
+            release/Peent3D 0.5.0.exe
           fail_on_unmatched_files: true

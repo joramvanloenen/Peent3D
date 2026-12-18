@@ -37,6 +37,26 @@ const path = require('node:path');
     await dialog.locator('#mesh-bake-cancel').click();
     await dialog.waitFor({state:'hidden'});
 
+    // The workspace initially shows material properties only.
+    assert.equal(await page.locator('#context-material').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('#mask-add-type').count(),0);
+    assert.equal(await page.locator('#brush-preset').count(),0);
+    await page.locator('#quick-material .color-button').click();
+    await page.locator('#color-popover').waitFor({state:'visible'});
+    const originalColor=await page.locator('#color-hex').inputValue();
+    const materialColor=await page.locator('#layer-properties .material-color-hex').innerText();
+    await page.locator('#color-hex').fill('#cc5533');
+    await page.locator('#color-hex').press('Enter');
+    assert.equal(await page.locator('#quick-material .material-color-hex').innerText(),'#CC5533');
+    assert.equal(await page.locator('#layer-properties .material-color-hex').innerText(),materialColor,'Next paint color must not recolor the active material');
+    await page.locator('#color-hex').fill(originalColor);
+    await page.locator('#color-hex').press('Enter');
+    await page.screenshot({path:path.join(__dirname,'smoke-color-wheel.png'),timeout:20000});
+    await page.locator('.color-close').click();
+    await page.locator('#context-generator').click();
+    assert.equal(await page.locator('#context-generator').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.color-row').count(),0);
+
     // Directly inspect the half-res AO bake and then the AO smart generator.
     // Both must render without WebGL feedback-loop or shader errors at UV seams.
     await page.locator('#channel-view').selectOption('ao');
@@ -263,11 +283,19 @@ const path = require('node:path');
     const maskRows=page.locator('#layer-list .smart-mask-row');
     assert.ok(await maskRows.count()>=1,'Generator masks must be visible below material layers');
     await maskRows.first().click();
+    assert.equal(await page.locator('#context-generator').getAttribute('aria-pressed'),'true');
+    await page.locator('#context-paint').click();
+    assert.equal(await page.locator('#mask-add-type').count(),0);
     assert.equal(await page.locator('#paint-target-effect').count(),1);
     assert.ok(await page.locator('#paint-target-effect').evaluate(el=>el.classList.contains('selected')));
     await page.locator('#brush-preset').selectOption('chalk');
     assert.equal(await page.locator('#brush-preset').inputValue(),'chalk');
     await page.locator('#brush-preset').selectOption('hard');
+    assert.equal(await page.locator('#quick-hardness').inputValue(),'0.9');
+    await page.locator('#quick-value').fill('0.5');
+    await page.locator('#quick-value').press('Enter');
+    assert.equal(await page.locator('#quick-value').inputValue(),'0.5');
+    await page.locator('#quick-value').fill('1');await page.locator('#quick-value').press('Enter');
     const layerBlend=allLayers.first().locator('.layer-blend');
     await layerBlend.selectOption('multiply');
     assert.equal(await layerBlend.inputValue(),'multiply');
@@ -300,10 +328,36 @@ const path = require('node:path');
       el.scrollTop=el.scrollHeight;
       return {top:el.scrollTop,scrollable:el.scrollHeight>el.clientHeight};
     });
-    assert.ok(scroll.scrollable&&scroll.top>0,'Inspector must scroll to the bottom controls');
+    assert.ok(!scroll.scrollable||scroll.top>0,'Inspector must scroll when its contextual controls overflow');
     await page.screenshot({path:path.join(__dirname,'smoke.png'),timeout:20000});
     assert.match(status,/baked/i,'Baking did not succeed: '+status);
     assert.ok((await page.locator('#layer-list .layer').count())>=4);
+    await page.locator('#context-material').click();
+    await page.locator('#tool-sample').click();
+    const sampleBox=await page.locator('#viewport canvas').first().boundingBox();
+    await page.mouse.click(sampleBox.x+sampleBox.width*.5,sampleBox.y+sampleBox.height*.5);
+    assert.match(await page.locator('#status').innerText(),/^Sampled #[0-9A-F]{6}$/);
+    await page.locator('#quick-material .color-button').click();
+    await page.locator('#color-hex').fill('#cc5533');await page.locator('#color-hex').press('Enter');
+    await page.locator('.color-close').click();
+    const beforePaintLayer=await page.locator('#layer-list .layer').count();
+    await page.locator('#btn-color-paint').click();
+    assert.equal(await page.locator('#layer-list .layer').count(),beforePaintLayer+1);
+    assert.equal(await page.locator('#context-paint').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('#paint-target-layer').evaluate(el=>el.classList.contains('selected')),true);
+    assert.match(await page.locator('#layer-list .layer.focused-layer .label').innerText(),/#CC5533/);
+    await page.locator('#brush-preset').selectOption('hard');
+    for(const [id,value] of [['quick-flow','1'],['quick-size','0.25'],['quick-hardness','0.99']]){
+      await page.locator('#'+id).fill(value);await page.locator('#'+id).press('Enter');
+    }
+    const paintBox=await page.locator('#viewport canvas').first().boundingBox();
+    await page.mouse.click(paintBox.x+paintBox.width*.5,paintBox.y+paintBox.height*.5);
+    await page.waitForTimeout(500);
+    await page.locator('#tool-sample').click();
+    const verifyBox=await page.locator('#viewport canvas').first().boundingBox();
+    await page.mouse.click(verifyBox.x+verifyBox.width*.5,verifyBox.y+verifyBox.height*.5);
+    assert.match(await page.locator('#status').innerText(),/^Sampled #CC5533$/,'GPU mask stroke reveals the chosen color');
+    await page.screenshot({path:path.join(__dirname,'smoke-quick-paint.png'),timeout:20000});
     // Make sure real import workers and the UI's independent animation loop
     // are running, not just a label updated before a synchronous parser.
     let createdWorkers=0;

@@ -9,14 +9,14 @@
 <body>
  <div id="app">
   <header class="topbar">
-   <div class="brand"><span class="brand-mark">◈</span><span>PEENT<span class="thin">3D</span></span><span class="beta">BETA</span></div>
+   <div class="brand"><span class="brand-mark">◈</span><span>PEENT<span class="thin">3D</span></span></div>
    <div class="top-actions">
-     <button id="btn-import">↥ &nbsp;Import mesh</button>
-     <button id="btn-mesh-maps" title="Mesh-map bake settings">◈ &nbsp;Mesh maps</button>
-     <button id="btn-material-browser" title="Saved material library">▦ &nbsp;Materials</button>
-     <button id="btn-project">Save project</button>
-     <button id="btn-load">Open project</button>
-     <button id="btn-export" class="primary">↧ &nbsp;Export maps</button>
+     <button id="btn-import">Import</button>
+     <button id="btn-mesh-maps" title="Mesh-map bake settings">◈ Mesh maps</button>
+     <button id="btn-material-browser" title="Saved material library">▦ Materials</button>
+     <button id="btn-project">Save</button>
+     <button id="btn-load">Open</button>
+     <button id="btn-export" class="primary">Export</button>
    </div>
   </header>
   <main class="workspace">
@@ -25,15 +25,17 @@
      <button id="tool-paint" class="tool" title="Paint mask (B)">◉<small>Paint</small></button>
      <button id="tool-erase" class="tool" title="Erase mask (E)">◌<small>Erase</small></button>
      <button id="tool-restore" class="tool" title="Restore generated mask (R)">↺<small>Restore</small></button>
+     <button id="tool-sample" class="tool" title="Sample model base color (I)">⌾<small>Pick</small></button>
      <div class="tool-divider"></div>
      <button id="btn-reset-camera" class="tool" title="Frame object (F)">⌖<small>Frame</small></button>
    </aside>
    <section class="stage">
     <div class="view-header">
      <div class="view-tabs"><button id="tab-3d" class="selected">3D view</button><button id="tab-uv">UV / Map view</button></div>
-     <div class="view-controls"><label>Preview <select id="channel-view"><option value="material">Material</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Curvature (legacy)</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
+     <div class="view-controls"><label>Preview <select id="channel-view"><option value="material">Material</option><option value="baseColor">Base color</option><option value="roughness">Roughness</option><option value="metalness">Metallic</option><option value="normal">Normal</option><option value="ao">AO</option><option value="curvature">Curvature (legacy)</option><option value="signedMeanCurvature">Signed curvature · RGB scales</option><option value="thickness">Thickness</option><option value="position">Position</option><option value="id">ID</option><option value="height">Elevation</option><option value="opacity">Coverage</option><option value="paintMask">Painted layer mask</option><option value="smartMask">Combined smart masks</option><option value="selectedEffect">Individual smart mask</option></select></label></div>
     </div>
-    <div id="viewport" class="viewport"><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div></div>
+    <div id="quick-toolbar" class="quick-toolbar"><div id="quick-material" class="quick-group"></div><div id="quick-brush" class="quick-group" hidden></div></div>
+    <div id="viewport" class="viewport"><div id="brush-cursor" aria-hidden="true" hidden></div><div id="drop-hint" class="drop-hint">Drop an OBJ, GLB or GLTF here to open</div></div>
     <div class="stage-footer"><span id="mesh-info">Default cube</span><span id="gpu-info">GPU initialization…</span><span id="status">Ready</span></div>
    </section>
    <aside class="inspector">
@@ -44,7 +46,8 @@
       <div class="layer-bottom"><button id="btn-layer-up" title="Move toward top">↑ Move up</button><button id="btn-layer-down" title="Move toward bottom">↓ Move down</button></div>
      </section>
      <section class="panel properties-panel">
-      <div class="panel-heading"><h3>Layer properties</h3></div>
+      <div class="panel-heading"><h3 id="property-title">Properties</h3></div>
+      <nav id="property-tabs" class="property-tabs" aria-label="Property context"></nav>
       <div id="layer-properties"><div class="subtle">Select a layer to edit.</div></div>
      </section>
    </aside>

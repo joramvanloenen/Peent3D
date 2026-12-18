@@ -814,6 +814,7 @@ export class PeentGPU {
       thickness:this.maps.thickness?.texture,position:this.maps.position?.texture,
       id:this.maps.id?.texture,worldNormal:this.maps.worldNormal?.texture,
       elevation:this.maps.elevation?.texture,opacity:this.maps.opacity?.texture,
+      paintMask:this.paintMasks.get(this.selectedLayerId)?.texture,
       smartMask:this.smartMasks.get(this.selectedLayerId)?.texture,
       selectedEffect:this.effectPaintComposites.get(this.selectedMaskId)?.texture||this.effectMasks.get(this.selectedMaskId)?.texture,
       bentNormal:this.maps.bentNormal?.texture
@@ -843,7 +844,17 @@ export class PeentGPU {
     this.raycaster.setFromCamera(coords,this.camera);
     const hit=this.raycaster.intersectObject(this.mesh,false)[0];
     if(!hit)return null;
-    return {point:hit.point.clone(),normal:hit.face.normal.clone()};
+    return {point:hit.point.clone(),normal:hit.face.normal.clone(),uv:hit.uv?.clone()};
+  }
+  sampleBaseColor(uv){
+    const rt=this.composites.at(-1)?.baseColor;
+    if(!uv||!rt)return null;
+    const pixels=new Uint16Array(4);
+    const x=Math.max(0,Math.min(rt.width-1,Math.floor(uv.x*rt.width)));
+    const y=Math.max(0,Math.min(rt.height-1,Math.floor(uv.y*rt.height)));
+    this.renderer.readRenderTargetPixels(rt,x,y,1,1,pixels);
+    const [r,g,b]=Array.from(pixels,THREE.DataUtils.fromHalfFloat);
+    return '#'+new THREE.Color(r,g,b).getHexString(THREE.SRGBColorSpace);
   }
   _effectPaintMask(id){
     if(this.effectPaintMasks.has(id))return this.effectPaintMasks.get(id);
@@ -960,7 +971,7 @@ export class PeentGPU {
     u.uSeed.value=options.seed??0;
     u.uBrushShape.value=options.shape??0;
     u.uEditMode.value=maskId?(options.restore?2:1):0;
-    u.uValue.value=erase?0:1;
+    u.uValue.value=erase?0:Math.max(0,Math.min(1,options.value??1));
     let current=source;
     for(let start=0;start<dabs.length;start+=16){
       const chunk=dabs.slice(start,start+16);

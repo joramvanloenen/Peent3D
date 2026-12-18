@@ -7,6 +7,7 @@ import {importMesh,importProject} from './worker-client.js';
 import {createOperationProgress} from './operation-progress.js';
 import {createMaskPresetBrowser,renderPresetThumbnail} from './mask-preset-browser.js';
 import {createMaterialBrowser} from './material-browser.js';
+import {createColorPicker} from './color-picker.js';
 import {BRUSH_PRESETS,findBrushPreset,spacedDabs,strokePressure} from './brush-presets.js';
 
 const $=id=>document.getElementById(id);
@@ -119,10 +120,13 @@ function newLayer(partial={}){
 }
 let layers=[newLayer(presets[0]),newLayer(presets[1]),newLayer(presets[2]),newLayer(presets[3])];
 let selected=layers.at(-1)?.id;
+let foregroundColor=layers.at(-1)?.color||'#888888',colorEditTarget='foreground',sampleTarget='foreground';
 let selectedMaskId=layers.at(-1)?.masks?.[0]?.id;
 let tool='orbit',uvTab=false,painting=false,lastPaintPoint=null;
+let propertyContext='material',temporaryOrbit=false,sampleReturnTool='orbit';
+let brushValue=1;
 let paintTarget='layer',strokeLayerId=null,strokeMaskId=null,strokeLastHit=null;
-let paintQueue=[],paintRAF=0,paintSeed=0;
+let paintQueue=[],paintRAF=0,paintSeed=0,strokeInputRAF=0,pendingStrokeEvent=null;
 let brushPreset='soft',brushShape=0,brushRadius=.17,brushHardness=.17,brushStrength=.48;
 let brushGrain=0,brushSpacing=.23,brushJitter=0;
 const BRUSH_DEFAULTS={brushRadius:.17,brushHardness:.17,brushStrength:.48,
@@ -166,7 +170,7 @@ const materialBrowser=createMaterialBrowser({
    gpu.clearLayerImages();
    for(const layer of layers)if(layer.imageData)await gpu.setLayerImage(layer);
    selected=fresh.at(-1)?.id||layers.at(-1)?.id;expandedLayers.add(selected);
-   selectedMaskId=currentLayer()?.masks?.[0]?.id;
+   selectedMaskId=currentLayer()?.masks?.[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
    gpu.selectedLayerId=selected;
    gpu.dirtyFrom=0;
    for(let i=0;i<layers.length;i++)gpu.markDirty(i);
@@ -186,7 +190,7 @@ const maskPresetBrowser=createMaskPresetBrowser({
    if(index<0)return;
    if(mode==='replace')layer.masks=effects;
    else layer.masks.push(...effects);
-   selectedMaskId=effects[0]?.id||layer.masks[0]?.id;
+   selectedMaskId=effects[0]?.id||layer.masks[0]?.id;propertyContext='generator';paintTarget='effect';
    // Existing smart-mask render targets remain valid; replaced ones are
    // discarded by the GPU cache's orphan cleanup during composition.
    mark(index);
@@ -201,9 +205,12 @@ const operation=createOperationProgress($('operation-progress'));
 const operationPanels=[document.querySelector('.topbar'),document.querySelector('.workspace'),$('mesh-bake-dialog')];
 function beginOperation(name,message){
   busy=true;
+  colorPicker.close();
   clearTimeout(settleTimer);
   if(paintRAF)cancelAnimationFrame(paintRAF);
+  if(strokeInputRAF)cancelAnimationFrame(strokeInputRAF);strokeInputRAF=0;pendingStrokeEvent=null;
   paintRAF=0;paintQueue=[];painting=false;
+  $('brush-cursor').hidden=true;
   for(const panel of operationPanels)panel.inert=true;
   operation.begin(name,message);
   status(message);
@@ -216,6 +223,7 @@ function endOperation(){
   operation.end();
   for(const panel of operationPanels)panel.inert=false;
   busy=false;
+  renderQuickToolbar();
 }
 // Give the browser a paint opportunity before geometry upload/shader work.
 const paintOpportunity=()=>new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
@@ -250,7 +258,7 @@ function refreshPreview(){
  gpu.selectedLayerId=selected;
  gpu.selectedMaskId=selectedMaskId;
  gpu.selectView(uvTab?'uv':'3d',$('channel-view').value);
- gpu.controls.enabled=tool==='orbit'&&!uvTab;
+ gpu.controls.enabled=(tool==='orbit'||temporaryOrbit)&&!uvTab;
 }
 function button(text,click,className=''){
  const b=document.createElement('button');b.textContent=text;
@@ -263,7 +271,7 @@ function renderLayers(){
  for(let i=layers.length-1;i>=0;i--){
    const layer=layers[i];
    const row=document.createElement('div');
-   row.className='layer'+(layer.id===selected?' selected':'');
+   row.className='layer'+(layer.id===selected&&propertyContext==='material'?' selected':'')+(layer.id===selected?' focused-layer':'');
    row.dataset.layerId=layer.id;
    const expand=button(expandedLayers.has(layer.id)?'▾':'▸',e=>{
      e.stopPropagation();
@@ -273,7 +281,7 @@ function renderLayers(){
    });expand.className='layer-expand';expand.title='Expand masks';
    const eye=button(layer.visible?'◉':'○',e=>{e.stopPropagation();layer.visible=!layer.visible;mark(i,'visible');renderLayers();});
    eye.className='eye';eye.title=layer.visible?'Hide layer':'Show layer';
-   const swatch=document.createElement('span');swatch.className='swatch';swatch.style.background=layer.color;
+   const swatch=document.createElement('span');swatch.className='swatch';swatch.style.background=layer.color;swatch.title='Material color';
    const label=document.createElement('span');label.className='label';label.textContent=layer.name;
    const blend=document.createElement('select');blend.className='layer-blend';blend.title='Layer blending mode';
    for(const [text,value] of LAYER_BLENDS){
@@ -296,17 +304,17 @@ function renderLayers(){
    row.append(expand,eye,swatch,info);
    row.addEventListener('click',()=>{
      selected=layer.id;selectedMaskId=layer.masks[0]?.id;
-     paintTarget='layer';if(tool==='restore')setTool('paint');gpu.selectedLayerId=selected;
+     paintTarget='layer';propertyContext='material';setTool('orbit',false);gpu.selectedLayerId=selected;
      expandedLayers.add(layer.id);renderLayers();renderProperties();refreshPreview();
    });
    root.append(row);
    if(!expandedLayers.has(layer.id))continue;
    const painted=document.createElement('div');
-   painted.className='layer-mask-row'+(selected===layer.id&&paintTarget==='layer'?' selected':'');
+   painted.className='layer-mask-row'+(selected===layer.id&&paintTarget==='layer'&&propertyContext==='paint'?' selected':'');
    const paintIcon=document.createElement('span');paintIcon.className='mask-glyph';paintIcon.textContent='◩';
-   const paintedText=document.createElement('span');paintedText.textContent='Painted layer mask';
+   const paintedText=document.createElement('span');paintedText.textContent='Paint mask';painted.title='Paint layer mask · Alt-click to isolate';
    painted.append(paintIcon,paintedText);
-   painted.addEventListener('click',()=>{selected=layer.id;paintTarget='layer';if(tool==='restore')setTool('paint');renderLayers();renderProperties();refreshPreview();});
+   painted.addEventListener('click',e=>{const same=selected===layer.id;selected=layer.id;if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='paintMask'?'material':'paintMask';paintTarget='layer';propertyContext='paint';setTool('paint',false);renderLayers();renderProperties();refreshPreview();});
    root.append(painted);
    for(const mask of layer.masks){
      const maskRow=document.createElement('div');
@@ -324,8 +332,10 @@ function renderLayers(){
      name.textContent=masks.find(m=>m[1]===mask.mask)?.[0]||'Smart mask';
      const mode=document.createElement('small');mode.textContent=(mask.combine||'multiply')+' · '+Math.round((mask.opacity??1)*100)+'%';
      maskRow.append(toggle,icon,name,mode);
-     maskRow.addEventListener('click',()=>{
-       selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';
+     maskRow.title='Edit generator · Alt-click to isolate mask';
+     maskRow.addEventListener('click',e=>{
+       const same=selected===layer.id&&selectedMaskId===mask.id;selected=layer.id;selectedMaskId=mask.id;paintTarget='effect';propertyContext='generator';setTool('orbit',false);
+       if(e.altKey)$('channel-view').value=same&&$('channel-view').value==='selectedEffect'?'material':'selectedEffect';
        gpu.selectedLayerId=selected;renderLayers();renderProperties();refreshPreview();
      });
      root.append(maskRow);
@@ -367,14 +377,118 @@ function numericControl({name,value,min,max,step,defaultValue,onChange}){
  wrap.append(label,slider,number,reset);
  return wrap;
 }
+const colorPicker=createColorPicker({
+ onChange:color=>colorEditTarget==='material'?changeMaterialColor(color):changeForegroundColor(color),
+ onFinish:()=>{if(colorEditTarget==='material')scheduleFinalize(90);},
+ onSample:()=>{sampleTarget=colorEditTarget;setTool('sample');}
+});
+function changeMaterialColor(color){
+ const layer=currentLayer();if(!layer)return;
+ layer.color=color;mark(layers.indexOf(layer),'color');
+ for(const el of document.querySelectorAll('.material-color-button .material-color-swatch'))el.style.background=color;
+ for(const el of document.querySelectorAll('.material-color-button .material-color-hex'))el.textContent=color.toUpperCase();
+ const layerRow=$('layer-list').querySelector('[data-layer-id="'+layer.id+'"] .swatch');
+ if(layerRow)layerRow.style.background=color;
+}
+function changeForegroundColor(color){
+ foregroundColor=color;
+ for(const el of document.querySelectorAll('.foreground-color-button .material-color-swatch'))el.style.background=color;
+ for(const el of document.querySelectorAll('.foreground-color-button .material-color-hex'))el.textContent=color.toUpperCase();
+}
+function colorButton(target='material'){
+ const layer=currentLayer(),value=target==='material'?layer.color:foregroundColor;
+ const b=button('',()=>{
+   colorEditTarget=target;
+   colorPicker.open(b,target==='material'?layer.color:foregroundColor,target==='material'?'Material color':'Next paint color');
+ },'color-button '+target+'-color-button');
+ b.setAttribute('aria-label',target==='material'?'Open material color wheel':'Open paint color wheel');b.setAttribute('aria-expanded','false');
+ b.title=target==='material'?'Change selected material color':'Choose the color for your next paint layer (C) — does not recolor existing layers';
+ const chip=document.createElement('span');chip.className='material-color-swatch';chip.style.background=value;
+ const label=document.createElement('span');label.className='material-color-hex';label.textContent=value.toUpperCase();
+ b.append(chip,label);return b;
+}
+function newColorPaintLayer(){
+ if(busy||!gpu.maps.position){status('Bake mesh maps before painting');return;}
+ const src=currentLayer();if(!src)return;
+ const layer=newLayer({name:'Paint · '+foregroundColor.toUpperCase(),color:foregroundColor,roughness:src.roughness,metallic:src.metallic,
+  height:src.height,variation:0,mask:0,masks:[]});
+ const at=layers.length;layers.push(layer);gpu.layers=layers;
+ gpu.fillMask(layer,0);selected=layer.id;selectedMaskId=null;paintTarget='layer';propertyContext='paint';expandedLayers.add(selected);
+ brushValue=1;setTool('paint',false);$('channel-view').value='material';
+ mark(at);renderLayers();renderProperties();refreshPreview();
+ status('New color layer · paint to reveal the material');
+}
+function pickBrush(id){
+ const p=findBrushPreset(id);brushPreset=p.id;brushShape=p.shape;brushRadius=p.radius;brushHardness=p.hardness;brushStrength=p.strength;
+ brushSpacing=p.spacing;brushGrain=p.grain;brushJitter=p.jitter;renderProperties();
+}
+function renderQuickToolbar(){
+ const material=$('quick-material'),brush=$('quick-brush');
+ material.replaceChildren();brush.replaceChildren();
+ const layer=currentLayer(),activeTool=tool==='sample'?sampleReturnTool:tool,active=['paint','erase','restore'].includes(activeTool);
+ brush.hidden=!active;material.hidden=!layer;
+ if(layer&&!material.hidden){
+  material.append(colorButton('foreground'));
+  const create=button('＋ Paint color',newColorPaintLayer,'new-color-paint');
+  create.id='btn-color-paint';create.disabled=busy||!gpu.maps.position;create.title='Create a new editable material on top with an empty paint mask (N)';
+  material.append(create);
+ }
+ if(!active)return;
+ const select=document.createElement('select');select.id='brush-preset';select.title='Brush preset';select.setAttribute('aria-label','Brush preset');
+ for(const p of BRUSH_PRESETS){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o);}
+ select.value=brushPreset;select.onchange=()=>pickBrush(select.value);brush.append(select);
+ const slider=(name,key,min,max,step,value,fn)=>{
+  const el=document.createElement('label');el.className='quick-slider';el.title=name;
+  const title=document.createElement('span');title.textContent=name;
+  const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.step=step;input.value=value;input.setAttribute('aria-label',name);
+  const number=document.createElement('input');number.type='number';number.min=min;number.max=max;number.step=step;number.value=value;number.setAttribute('aria-label',name+' quick value');number.id=key;
+  function update(v){if(!Number.isFinite(v))return;v=Math.max(min,Math.min(max,Math.round(v/step)*step));v=Number(v.toFixed(3));input.value=number.value=v;fn(v);}
+  input.oninput=()=>update(Number(input.value));number.onchange=()=>update(Number(number.value));
+  number.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();number.blur();}};
+  el.append(title,input,number);brush.append(el);
+ };
+ slider('Size','quick-size',.005,.6,.005,brushRadius,v=>brushRadius=v);
+ slider('Hardness','quick-hardness',.01,.99,.01,brushHardness,v=>brushHardness=v);
+ slider('Flow','quick-flow',.02,1,.01,brushStrength,v=>brushStrength=v);
+ if(activeTool==='paint')slider('Mask','quick-value',0,1,.01,brushValue,v=>brushValue=v);
+ const undo=button('↶',()=>undoRedo(false));undo.id='btn-undo-paint';undo.title='Undo stroke (Ctrl+Z)';
+ const redo=button('↷',()=>undoRedo(true));redo.id='btn-redo-paint';redo.title='Redo stroke (Ctrl+Shift+Z)';
+ brush.append(undo,redo);
+}
+function undoRedo(redo){
+ if((redo?gpu.redoPaint():gpu.undoPaint())){mark(Math.max(0,layers.findIndex(l=>l.id===selected)),'paint',null,false);renderLayers();}
+}
+function setContext(context){
+ const layer=currentLayer();if(!layer)return;
+ propertyContext=context;
+ if(context==='paint'){
+   if(paintTarget==='effect'&&!layer.masks.some(m=>m.id===selectedMaskId))paintTarget='layer';
+   if(!['paint','erase','restore'].includes(tool))setTool('paint',false);
+ }else{
+   if(context==='material')paintTarget='layer';
+   else if(layer.masks.length)paintTarget='effect';
+   setTool('orbit',false);
+ }
+ renderLayers();renderProperties();refreshPreview();
+}
 function renderProperties(){
+ colorPicker.close();
  const root=$('layer-properties');root.replaceChildren();
+ renderQuickToolbar();
  const layer=currentLayer();
  if(!layer){root.textContent='Select a layer';return;}
  normalizeLayerMasksIfMissing(layer);
  const index=()=>layers.indexOf(layer);
  let effect=layer.masks.find(e=>e.id===selectedMaskId)||layer.masks[0];
  if(effect)selectedMaskId=effect.id;
+ const tabs=$('property-tabs');tabs.replaceChildren();
+ for(const [id,title] of [['material','Material'],['generator','Generators'],['paint','Paint']]){
+   const tab=button(title,()=>setContext(id));tab.id='context-'+id;tab.classList.toggle('selected',propertyContext===id);
+   tab.setAttribute('aria-pressed',String(propertyContext===id));tabs.append(tab);
+ }
+ $('property-title').textContent=propertyContext==='generator'&&effect?masks.find(m=>m[1]===effect.mask)?.[0]||'Generator':propertyContext==='paint'?(paintTarget==='effect'?'Paint generator mask':'Paint layer mask'):layer.name;
+
+ $('tool-restore').disabled=paintTarget!=='effect'||!effect;
  function section(text){const el=document.createElement('div');el.className='section-label';el.textContent=text;root.append(el);}
  function row(name,element,onChange,event='input'){
    const wrap=document.createElement('div');wrap.className='row';
@@ -388,8 +502,7 @@ function renderProperties(){
    row(name,input,v=>{layer[field]=v;mark(index(),field);renderLayers();},'change');
  }
  function colorInput(){
-   const input=document.createElement('input');input.type='color';input.value=layer.color;
-   row('Color',input,v=>{layer.color=v;mark(index(),'color');renderLayers();});
+   const wrap=document.createElement('div');wrap.className='row color-row';const label=document.createElement('label');label.textContent='Color';wrap.append(label,colorButton());root.append(wrap);
  }
  function slider(name,field,min,max,step,owner=layer,regenerate=true){
    const value=Number(owner[field]??PARAM_DEFAULTS[field]??0);
@@ -417,7 +530,7 @@ function renderProperties(){
      mark(index(),field,owner===layer?null:owner.id,regenerate);
    },'change');
  }
- section('Material');
+ if(propertyContext==='material'){
  textInput('Name','name');colorInput();
  slider('Roughness','roughness',0,1,.01);
  slider('Metallic','metallic',0,1,.01);
@@ -427,12 +540,14 @@ function renderProperties(){
  section('Projection & detail');
  const imageRow=document.createElement('div');imageRow.className='property-actions';
  imageRow.append(button(layer.imageData?'Replace image':'Load image',()=>{imageTarget=layer.id;imageFile.click();}),
-   button('Clear image',()=>{layer.imageData=null;gpu.setLayerImage(layer).then(()=>mark(index()));renderProperties();}));
+   ...(layer.imageData?[button('Clear image',()=>{layer.imageData=null;gpu.setLayerImage(layer).then(()=>mark(index()));renderProperties();})]:[]));
  root.append(imageRow);
- dropdown('Projection','projection',[['Triplanar','triplanar'],['UV','uv']]);
- slider('Pattern scale','scale',.1,20,.1);
+ dropdown('Projection','projection',[['Triplanar','triplanar'],['UV','uv']]);slider('Pattern scale','scale',.1,20,.1);
  slider('Variation','variation',0,1,.01);
- section('Smart mask stack');
+ return;
+ }
+ if(propertyContext==='generator'){
+ section('Smart masks');
  const seamRow=document.createElement('div');seamRow.className='seam-fix-row';
  const seamToggle=document.createElement('input');seamToggle.type='checkbox';
  seamToggle.id='seam-fix-enabled';seamToggle.checked=gpu.seamFixEnabled;
@@ -452,7 +567,7 @@ function renderProperties(){
  }));
  const seamHint=document.createElement('p');seamHint.className='property-help';
  seamHint.textContent='Matches 3D-welded mesh edges across separate UV islands, then blends the final procedural mask across both sides. Different mesh objects are never joined.';
- root.append(seamHint);
+ seamRow.title=seamHint.textContent;
  const addRow=document.createElement('div');addRow.className='mask-add-row';
  const addSelect=document.createElement('select');addSelect.id='mask-add-type';
  addSelect.setAttribute('aria-label','Add smart mask generator');
@@ -500,7 +615,7 @@ function renderProperties(){
      renderProperties();renderLayers();
    });
    const description=document.createElement('p');description.className='mask-description';
-   description.textContent=maskDescription[effect.mask]||'';root.append(description);
+   description.textContent=maskDescription[effect.mask]||'';root.lastElementChild.title=description.textContent;
    dropdown('Combine','combine',[
      ['Replace','replace'],['Multiply','multiply'],['Add','add'],
      ['Subtract','subtract'],['Max','max'],['Min','min'],
@@ -510,14 +625,14 @@ function renderProperties(){
    slider('Mask opacity','opacity',0,1,.01,effect,false);
    // Edge types use minimum geometric dihedral angle. Other generators
    // use maximum surface tilt measured from world up (180° = unrestricted).
-   slider('Angle threshold','angleThreshold',0,180,1,effect);
+   if(effect.mask!==0)slider('Angle threshold','angleThreshold',0,180,1,effect);
    const angleHelp=document.createElement('p');angleHelp.className='property-help';
    angleHelp.textContent=[8,9].includes(effect.mask)
      ?'Sources are always physical upper edges/ledges. Minimum edge angle; 180° means no angle filtering for legacy projects.'
      :EDGE_ANGLE_TYPES.has(effect.mask)
      ?'Minimum face-to-face angle for real convex/concave geometry. UV seams and coplanar edges are ignored.'
      :'Maximum permitted surface angle from upward. 180° means unrestricted.';
-   root.append(angleHelp);
+   root.lastElementChild.title=angleHelp.textContent;
    if(effect.mask!==0){
      slider('Mask scale','scale',.1,20,.1,effect);
      slider('Noise seed','seed',0,999,1,effect);
@@ -531,7 +646,7 @@ function renderProperties(){
          slider('Breakup band width','breakupWidth',.01,2,.01,effect);
          const bandHelp=document.createElement('p');bandHelp.className='property-help';
          bandHelp.textContent='Position 0 = unworn surface, 1 = physical edge. Set Position to 1 to chip right into the 100% worn edge core. Band width up to 2 can cover the full edge-to-surface transition; existing defaults keep the core intact.';
-         root.append(bandHelp);
+         root.lastElementChild.title=bandHelp.textContent;
        }
      }
      if([1,2,10,9,11].includes(effect.mask)){
@@ -543,7 +658,7 @@ function renderProperties(){
        if(effect.mask===8||effect.mask===9){
          const help=document.createElement('p');help.className='property-help';
          help.textContent='Streams emit only from upper geometric edges/ledges and follow downhill face adjacency. Density selects source particles; Length controls travel distance.';
-         root.append(help);
+         root.lastElementChild.title=help.textContent;
        }
        slider('Density','density',0,1,.01,effect);
        slider('Length','length',.05,4,.01,effect);
@@ -570,11 +685,12 @@ function renderProperties(){
  }
  const hint=document.createElement('p');hint.className='property-help';
  hint.textContent='Mask effects combine in listed order, then the painted mask is applied. Each generator has independent settings and can be reordered.';
- root.append(hint);
- section('Mask painting');
+ return;
+ }
+ section('Target');
  const paintMode=document.createElement('div');paintMode.className='paint-target-tabs';
  const layerPaint=button('◩ Layer mask',()=>{
-   paintTarget='layer';renderLayers();renderProperties();
+   paintTarget='layer';if(tool==='restore')setTool('paint',false);renderLayers();renderProperties();
  });layerPaint.id='paint-target-layer';
  const smartPaint=button('◈ Selected smart mask',()=>{
    if(!effect){status('Select a smart mask to paint');return;}
@@ -588,7 +704,7 @@ function renderProperties(){
  targetHelp.textContent=paintTarget==='effect'
    ?'Paint white to reveal or black to remove this procedural mask. Use Restore to erase only your painted corrections; the generator remains editable.'
    :'Paint white to reveal or black to hide the entire material layer. Smart masks remain unchanged.';
- root.append(targetHelp);
+ paintMode.title=targetHelp.textContent;
  const maskActions=document.createElement('div');maskActions.className='property-actions';
  if(paintTarget==='effect'&&effect){
    maskActions.append(
@@ -612,47 +728,19 @@ function renderProperties(){
    );
  }
  root.append(maskActions);
- const brushRow=document.createElement('div');brushRow.className='row';
- const brushLabel=document.createElement('label');brushLabel.textContent='Brush preset';
- const brushSelect=document.createElement('select');brushSelect.id='brush-preset';
- for(const preset of BRUSH_PRESETS){
-   const option=document.createElement('option');option.value=preset.id;option.textContent=preset.name;
-   brushSelect.append(option);
- }
- brushSelect.value=brushPreset;
- brushSelect.addEventListener('change',()=>{
-   const preset=findBrushPreset(brushSelect.value);
-   brushPreset=preset.id;brushShape=preset.shape;brushRadius=preset.radius;
-   brushHardness=preset.hardness;brushStrength=preset.strength;
-   brushSpacing=preset.spacing;brushGrain=preset.grain;brushJitter=preset.jitter;
-   renderProperties();
- });
- brushRow.append(brushLabel,brushSelect);root.append(brushRow);
+ section('Brush dynamics');
  for(const [name,key,min,max,step,get,set] of [
-   ['Radius','brushRadius',.005,.6,.005,()=>brushRadius,v=>brushRadius=v],
-   ['Hardness','brushHardness',.01,.99,.01,()=>brushHardness,v=>brushHardness=v],
-   ['Strength','brushStrength',.02,1,.01,()=>brushStrength,v=>brushStrength=v],
    ['Spacing','brushSpacing',.07,.75,.01,()=>brushSpacing,v=>brushSpacing=v],
    ['Grain','brushGrain',0,1,.01,()=>brushGrain,v=>brushGrain=v],
    ['Jitter','brushJitter',0,.75,.01,()=>brushJitter,v=>brushJitter=v]
  ]){
-   root.append(numericControl({name,value:get(),min,max,step,
-     defaultValue:BRUSH_DEFAULTS[key],onChange:set}));
+   root.append(numericControl({name,value:get(),min,max,step,defaultValue:BRUSH_DEFAULTS[key],onChange:set}));
  }
- const shortcuts=document.createElement('div');shortcuts.className='brush-shortcuts';
- const restore=button('Restore generated',()=>{
-   if(!effect){status('Select a smart mask first');return;}
-   setTool('restore');
- });restore.id='tool-restore-inline';
- const undo=button('↶ Undo brush',()=>{
-   if(gpu.undoPaint()){mark(index(),'paint',null,false);renderLayers();}
- });undo.id='btn-undo-paint';
- const redo=button('↷ Redo',()=>{
-   if(gpu.redoPaint()){mark(index(),'paint',null,false);renderLayers();}
- });redo.id='btn-redo-paint';
- shortcuts.append(restore,undo,redo);root.append(shortcuts);
+ if(paintTarget==='effect'&&effect){
+   const restore=button('Restore generated coverage',()=>setTool('restore'));restore.id='tool-restore-inline';restore.className='wide';root.append(restore);
+ }
  const brushHelp=document.createElement('p');brushHelp.className='property-help';
- brushHelp.textContent='B / E / R for white, black, restore. Brush strokes work in 3D and UV views; pen pressure is supported. Ctrl+Z / Ctrl+Shift+Z undo or redo strokes.';
+ brushHelp.textContent='Alt + drag: orbit · [ / ]: size · X: paint/erase · C: color · N: new paint layer · I: sample · B/E/R: tools.';
  root.append(brushHelp);
 }
 function normalizeLayerMasksIfMissing(layer){
@@ -661,7 +749,7 @@ function normalizeLayerMasksIfMissing(layer){
 function addLayer(template={}){
   const layer=newLayer(template);
   const i=layers.findIndex(l=>l.id===selected);
-  layers.splice(i+1,0,layer);selected=layer.id;expandedLayers.add(selected);selectedMaskId=layer.masks[0]?.id;
+  layers.splice(i+1,0,layer);selected=layer.id;expandedLayers.add(selected);selectedMaskId=layer.masks[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
   mark(Math.max(0,i+1));renderLayers();renderProperties();
 }
 function moveLayer(amount){
@@ -681,7 +769,7 @@ $('btn-duplicate-layer').onclick=async()=>{
   layers.splice(position+1,0,clone);gpu.layers=layers;
   gpu.duplicateLayerPaint(source,clone);
   if(clone.imageData)await gpu.setLayerImage(clone);
-  selected=clone.id;selectedMaskId=clone.masks[0]?.id;
+  selected=clone.id;selectedMaskId=clone.masks[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
   expandedLayers.add(clone.id);
   mark(position+1);renderLayers();renderProperties();
 };
@@ -689,7 +777,7 @@ $('btn-remove-layer').onclick=()=>{
   if(layers.length<=1){status('At least one layer is required');return;}
   const i=layers.findIndex(l=>l.id===selected);
   if(i<0)return;
-  layers.splice(i,1);selected=layers[Math.min(i,layers.length-1)].id;selectedMaskId=currentLayer()?.masks?.[0]?.id;
+  layers.splice(i,1);selected=layers[Math.min(i,layers.length-1)].id;selectedMaskId=currentLayer()?.masks?.[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
   mark(i);renderLayers();renderProperties();
 };
 $('btn-layer-up').onclick=()=>moveLayer(1);
@@ -745,27 +833,47 @@ $('channel-view').onchange=refreshPreview;
 $('tab-3d').onclick=()=>{uvTab=false;toggleView();};
 $('tab-uv').onclick=()=>{uvTab=true;toggleView();};
 function toggleView(){
+  $('brush-cursor').hidden=true;
   $('tab-3d').classList.toggle('selected',!uvTab);
   $('tab-uv').classList.toggle('selected',uvTab);
   refreshPreview();
 }
-function setTool(name){
- if(name==='restore'&&paintTarget!=='effect'){
-   status('Select an individual smart mask before restoring its generated coverage');
-   return;
+function setTool(name,render=true){
+ if(painting)stop();
+ if(name==='restore'&&(paintTarget!=='effect'||!currentLayer()?.masks.some(m=>m.id===selectedMaskId))){
+   status('Select an individual smart mask before restoring its generated coverage');return;
  }
- tool=name;
- ['orbit','paint','erase','restore'].forEach(id=>$('tool-'+id)?.classList.toggle('active',id===name));
- const active=name!=='orbit';
- gpu.controls.enabled=!active&&!uvTab;
- gpu.renderer.domElement.style.cursor=active?'crosshair':'grab';
+ if(name==='sample'&&!gpu.maps.position){status('Bake mesh maps before sampling color');return;}
+ if(name==='sample'&&tool!=='sample'){sampleReturnTool=tool;status('Click the model or UV view to sample base color');}
+ tool=name;temporaryOrbit=false;
+ $('brush-cursor').hidden=true;
+ if(['paint','erase','restore'].includes(name))propertyContext='paint';
+ else if(name==='orbit'&&propertyContext==='paint')propertyContext=paintTarget==='effect'?'generator':'material';
+ ['orbit','paint','erase','restore','sample'].forEach(id=>$('tool-'+id)?.classList.toggle('active',id===name));
+ $('tool-restore').disabled=paintTarget!=='effect'||!currentLayer()?.masks.some(m=>m.id===selectedMaskId);
+ gpu.controls.enabled=name==='orbit'&&!uvTab;
+ gpu.renderer.domElement.style.cursor=name==='orbit'?'grab':'crosshair';
+ if(render){renderLayers();renderProperties();refreshPreview();}
 }
 $('tool-orbit').onclick=()=>setTool('orbit');
 $('tool-paint').onclick=()=>setTool('paint');
 $('tool-erase').onclick=()=>setTool('erase');
 $('tool-restore').onclick=()=>setTool('restore');
+$('tool-sample').onclick=()=>{sampleTarget='foreground';setTool('sample');};
 $('btn-reset-camera').onclick=()=>gpu.frame();
 const canvas=gpu.renderer.domElement;
+const brushCursor=$('brush-cursor');
+function updateBrushCursor(e){
+ if(busy||uvTab||temporaryOrbit||!['paint','erase','restore'].includes(tool)){brushCursor.hidden=true;return;}
+ const box=canvas.getBoundingClientRect();
+ const distance=Math.max(.1,gpu.camera.position.distanceTo(strokeLastHit?.point||gpu.controls.target));
+ const diameter=Math.max(5,Math.min(box.height*2,brushRadius*box.height/(Math.tan(gpu.camera.fov*Math.PI/360)*distance)));
+ brushCursor.hidden=false;
+ brushCursor.style.cssText='left:'+(e.clientX-box.left)+'px;top:'+(e.clientY-box.top)+'px;width:'+diameter+'px;height:'+diameter+'px;--inner:'+Math.round(brushHardness*100)+'%';
+ brushCursor.classList.toggle('erasing',tool==='erase');
+}
+canvas.addEventListener('pointerleave',()=>brushCursor.hidden=true);
+
 function queueStrokeDabs(){
  if(paintRAF||!paintQueue.length)return;
  paintRAF=requestAnimationFrame(()=>{
@@ -775,7 +883,7 @@ function queueStrokeDabs(){
    const batches=paintQueue.splice(0,paintQueue.length);
    gpu.paintDabs(layer,batches,tool==='erase',brushRadius,brushHardness,brushStrength,{
      maskId:strokeMaskId,restore:tool==='restore',
-     shape:brushShape,grain:brushGrain,seed:paintSeed
+     shape:brushShape,grain:brushGrain,seed:paintSeed,value:brushValue
    });
    // GPU uses the cached generator; painting invalidates only the affected
    // layer's output, not its baked maps nor generator settings.
@@ -787,7 +895,12 @@ function hitForEvent(e){
  return uvTab?gpu.pickUV(e.clientX,e.clientY):gpu.pick(e.clientX,e.clientY);
 }
 canvas.addEventListener('pointerdown',e=>{
- if(tool==='orbit'||e.button!==0||busy||!gpu.maps.position)return;
+ if(tool==='orbit'||temporaryOrbit||e.altKey||e.button!==0||busy||!gpu.maps.position)return;
+ if(tool==='sample'){
+   const hit=hitForEvent(e);
+   if(hit?.uv){const color=gpu.sampleBaseColor(hit.uv);if(color){if(sampleTarget==='material')changeMaterialColor(color);else changeForegroundColor(color);colorPicker.remember(color);setTool(sampleReturnTool);status('Sampled '+color.toUpperCase());}}
+   return;
+ }
  const layer=currentLayer(),maskId=paintTarget==='effect'?selectedMaskId:null;
  if(!layer||maskId&&!layer.masks.some(mask=>mask.id===maskId))return;
  const hit=hitForEvent(e);
@@ -796,13 +909,23 @@ canvas.addEventListener('pointerdown',e=>{
  strokeLastHit=null;paintSeed++;
  gpu.beginPaintStroke(layer,maskId);
  canvas.setPointerCapture(e.pointerId);
- stroke(e);
+ stroke(e,hit);updateBrushCursor(e);
  e.preventDefault();
 });
-canvas.addEventListener('pointermove',e=>{if(painting)stroke(e);});
-function stroke(e){
+// High-rate mice/tablets can emit many events between rendered frames.
+ // Pick the newest point at most once per animation frame; spacedDabs fills
+ // the intervening segment. Flush the last event on pointer release.
+canvas.addEventListener('pointermove',e=>{
+ updateBrushCursor(e);
  if(!painting)return;
- const hit=hitForEvent(e);
+ pendingStrokeEvent=e;
+ if(!strokeInputRAF)strokeInputRAF=requestAnimationFrame(()=>{
+   strokeInputRAF=0;const ev=pendingStrokeEvent;pendingStrokeEvent=null;if(ev)stroke(ev);
+ });
+});
+function stroke(e,existingHit=null){
+ if(!painting)return;
+ const hit=existingHit||hitForEvent(e);
  if(!hit)return;
  hit.pressure=strokePressure(e);
  const dabs=spacedDabs(strokeLastHit,hit,brushRadius,brushSpacing,{
@@ -816,6 +939,8 @@ function stroke(e){
 }
 function stop(){
  if(!painting)return;
+ if(strokeInputRAF)cancelAnimationFrame(strokeInputRAF);strokeInputRAF=0;
+ if(pendingStrokeEvent)stroke(pendingStrokeEvent);pendingStrokeEvent=null;
  painting=false;
  if(paintRAF){cancelAnimationFrame(paintRAF);paintRAF=0;}
  if(paintQueue.length){
@@ -823,7 +948,7 @@ function stop(){
    if(layer){
      gpu.paintDabs(layer,paintQueue.splice(0),tool==='erase',brushRadius,brushHardness,brushStrength,{
        maskId:strokeMaskId,restore:tool==='restore',
-       shape:brushShape,grain:brushGrain,seed:paintSeed
+       shape:brushShape,grain:brushGrain,seed:paintSeed,value:brushValue
      });
      mark(layers.indexOf(layer),null,strokeMaskId,false);
    }
@@ -934,7 +1059,7 @@ $('project-file').onchange=async e=>{
     layers=data.layers.map(l=>newLayer(l));
     nextMaskId=Math.max(nextMaskId,...layers.flatMap(l=>l.masks.map(m=>Number(m.id.split('-').at(-1))||0)))+1;
     nextId=Math.max(nextId,...layers.map(l=>Number(l.id.split('-').at(-1))||0))+1;
-    selected=layers.at(-1)?.id;expandedLayers.add(selected);selectedMaskId=layers.at(-1)?.masks?.[0]?.id;
+    selected=layers.at(-1)?.id;expandedLayers.add(selected);selectedMaskId=layers.at(-1)?.masks?.[0]?.id;propertyContext='material';paintTarget='layer';setTool('orbit',false);
     gpu.layers=layers;
     gpu.clearLayerImages();
     for(const layer of layers)if(layer.imageData)await gpu.setLayerImage(layer);
@@ -963,9 +1088,20 @@ $('project-file').onchange=async e=>{
   }catch(error){console.error(error);status('Open project failed: '+error.message);}
   finally{gpu._deferPresentation=false;endOperation();}
 };
+function temporaryNavigation(active){
+ if(tool==='orbit'||uvTab)return;
+ if(active&&painting)stop();
+ temporaryOrbit=active;gpu.controls.enabled=active;brushCursor.hidden=true;
+ canvas.style.cursor=active?'grab':'crosshair';
+}
+window.addEventListener('keyup',e=>{if(e.key==='Alt')temporaryNavigation(false);});
+window.addEventListener('blur',()=>temporaryNavigation(false));
+canvas.addEventListener('pointerdown',e=>{if(e.altKey&&!busy&&!uvTab)temporaryNavigation(true);},true);
+canvas.addEventListener('pointerup',e=>{if(!e.altKey)temporaryNavigation(false);});
 window.addEventListener('keydown',e=>{
   if(busy)return;
-  if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)return;
+  if(e.key==='Alt'&&!e.ctrlKey){e.preventDefault();temporaryNavigation(true);return;}
+  if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement||colorPicker.isOpen)return;
   if(e.ctrlKey&&e.key.toLowerCase()==='z'){
    e.preventDefault();
    const changed=e.shiftKey?gpu.redoPaint():gpu.undoPaint();
@@ -974,6 +1110,15 @@ window.addEventListener('keydown',e=>{
  }
  if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();$('btn-project').click();}
   if(e.ctrlKey&&e.key.toLowerCase()==='o'){e.preventDefault();$('btn-import').click();}
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==='Escape'&&tool==='sample'){setTool(sampleReturnTool);return;}
+  if(e.key==='['||e.key===']'){
+   e.preventDefault();brushRadius=Math.max(.005,Math.min(.6,Math.round(brushRadius*(e.key===']'?1.2:1/1.2)*200)/200));renderQuickToolbar();return;
+  }
+  if(e.key.toLowerCase()==='x'&&['paint','erase'].includes(tool)){setTool(tool==='erase'?'paint':'erase');return;}
+  if(e.key.toLowerCase()==='c'){$('quick-material').querySelector('.color-button')?.click();return;}
+  if(e.key.toLowerCase()==='n'){newColorPaintLayer();return;}
+  if(e.key.toLowerCase()==='i'){sampleTarget='foreground';setTool('sample');}
   if(e.key.toLowerCase()==='b')setTool('paint');
   if(e.key.toLowerCase()==='e')setTool('erase');
  if(e.key.toLowerCase()==='r')setTool('restore');
