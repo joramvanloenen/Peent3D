@@ -14,29 +14,15 @@ uniform vec2 uScreenSize; // logical viewport pixels, bottom-left origin
 uniform vec3 uPoints[16];
 uniform vec3 uNormals[16];
 uniform float uPressures[16];
+uniform vec4 uTipData[16]; // signed radius, signed roundness, angle radians, transfer
+uniform sampler2D uTipTexture;
 uniform int uCount;
 uniform float uRadius;
 uniform float uHardness;
 uniform float uStrength;
-uniform float uGrain;
-uniform float uSeed;
-uniform int uBrushShape;
 uniform int uEditMode; // 0=layer mask, 1=painted effect override, 2=restore generated
 uniform float uValue;  // 0=black, 1=white
 out vec4 frag;
-float hash(vec3 p){
- p=fract(p*.1031);p+=dot(p,p.yzx+33.33);
- return fract((p.x+p.y)*p.z);
-}
-float noise3(vec3 p){
- vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- float a=hash(i),b=hash(i+vec3(1,0,0));
- float c=hash(i+vec3(0,1,0)),d=hash(i+vec3(1,1,0));
- float e=hash(i+vec3(0,0,1)),g=hash(i+vec3(1,0,1));
- float h=hash(i+vec3(0,1,1)),j=hash(i+vec3(1,1,1));
- return mix(mix(mix(a,b,f.x),mix(c,d,f.x),f.y),
-            mix(mix(e,g,f.x),mix(h,j,f.x),f.y),f.z);
-}
 bool screenVisible(vec2 uv,float depth,float triangle){
  // The four surrounding sample centres cover subpixel creases and UV
  // endpoints. Exact triangle IDs prevent precision/slope artefacts, while
@@ -83,27 +69,27 @@ void main(){
  for(int i=0;i<16;i++){
    if(i>=uCount)break;
    vec3 delta=brushPosition-uPoints[i];
-   float d=length(delta);
-   if(d>uRadius)continue;
-   float t=clamp(d/max(uRadius,1.e-5),0.,1.);
-   float inner=clamp(uHardness,.01,.99);
-   float falloff=1.-smoothstep(inner,1.,t);
-   float orientation=projected?1.:smoothstep(-.05,.30,dot(n,normalize(uNormals[i])));
-   float shape=1.;
-   if(uBrushShape==1){
-     // Grain follows the chosen screen or object space, not UV islands.
-     float gr=noise3(brushPosition*(projected?75./max(uRadius,1.):max(8.,75./max(uRadius,.01)))+uSeed);
-     shape=smoothstep(.35,.76,gr);
-   }else if(uBrushShape==2){
-     vec3 axis=normalize(abs(uNormals[i].y)<.95?cross(uNormals[i],vec3(0.,1.,0.)):
-       cross(uNormals[i],vec3(1.,0.,0.)));
-     vec3 lateral=normalize(cross(uNormals[i],axis));
-     float x=(projected?delta.x:dot(delta,axis))/max(uRadius,.001),y=(projected?delta.y:dot(delta,lateral))/max(uRadius,.001);
-     shape=(1.-smoothstep(.06,.3,abs(y)+.07*sin(x*35.+uSeed)))
-         *(1.-smoothstep(.8,1.,abs(x)));
+   vec4 tip=uTipData[i];
+   float radius=max(uRadius*abs(tip.x),.00001);
+   // Cheap spherical bound before calculating tangent space and sampling.
+   if(dot(delta,delta)>radius*radius*3.)continue;
+   vec3 normal=normalize(uNormals[i]);
+   vec3 axis=normalize(abs(normal.y)<.95?cross(normal,vec3(0.,1.,0.)):
+     cross(normal,vec3(1.,0.,0.)));
+   vec3 lateral=normalize(cross(normal,axis));
+   vec2 xy=projected?delta.xy:vec2(dot(delta,axis),dot(delta,lateral));
+   float c=cos(tip.z),sn=sin(tip.z);
+   vec2 local=vec2(c*xy.x+sn*xy.y,-sn*xy.x+c*xy.y)/radius;
+   local.x*=sign(tip.x);
+   local.y*=sign(tip.y)/max(abs(tip.y),.025);
+   if(any(greaterThan(abs(local),vec2(1.))))continue;
+   float coverage=texture(uTipTexture,local*.5+.5).r;
+   float orientation=projected?1.:smoothstep(-.05,.30,dot(n,normal));
+   if(!projected){
+     float depth=abs(dot(delta,normal))/radius;
+     coverage*=1.-smoothstep(clamp(uHardness,.01,.99),1.,depth);
    }
-   float grain=mix(1.,shape,clamp(uGrain,0.,1.));
-   float m=clamp(falloff*orientation*uStrength*uPressures[i]*grain,0.,1.);
+   float m=clamp(coverage*orientation*uStrength*uPressures[i]*tip.w,0.,1.);
    total=1.-(1.-total)*(1.-m);
  }
  if(total<.00001){frag=previous;return;}

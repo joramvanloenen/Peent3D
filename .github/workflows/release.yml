@@ -41,6 +41,9 @@ jobs:
       - name: Verify depth-tested screen projection across sharp UV seams
         run: npm run test:projection-ui
         timeout-minutes: 10
+      - name: Verify authored brush tips, persistent gallery and painting
+        run: npm run test:brush-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12
@@ -52,9 +55,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release
-          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.10.0_x64-portable.exe
+          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.11.0_x64-portable.exe
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe release/
-          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.10.0_x64-portable.exe) -PassThru
+          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.11.0_x64-portable.exe) -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "Tauri app exited early: $($app.ExitCode)" }
           Stop-Process -Id $app.Id -Force
@@ -62,11 +65,15 @@ jobs:
       - name: Publish direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.10.0-preview
+          tag_name: v0.11.0-preview
           target_commitish: ${{ github.sha }}
-          name: Peent3D v0.10.0 — Screen projection painting
+          name: Peent3D v0.11.0 — Brush workshop and custom presets
           prerelease: true
           body: |
+            - Brush workshop with nine built-in presets, searchable custom gallery, live stroke and tip previews, interactive test canvas, naming, saving, updating and deleting presets. Import/export shareable Peent3D brush libraries in JSON.
+            - Author tips from procedural shapes or imported grayscale/alpha images; adjust roundness, angle, hardness, spacing, size/angle/roundness jitter, pen pressure, flip jitter, count/scatter on one or both axes, texture patterns, dual tips, flow and smoothing.
+            - The exact generated tip mask and per-dab dynamics drive the GPU painter in screen and surface modes, including layer masks, color layers, erasing and smart-mask restoration. Custom presets persist locally between launches.
+            - Actual GPU regression validates an imported asymmetric image tip on painted geometry, persistent gallery save/reload/update/delete, import/export and brush preview.
             - Screen projection is the default 3D paint, erase and restore brush. Visible surfaces across sharp geometric folds and UV seams share one screen-space stroke without orientation cutoffs.
             - Depth-tested GPU visibility uses exact triangle IDs and reciprocal-depth planes; hidden/rear surfaces are protected. The visibility buffer is cached until the camera or geometry changes, with no CPU raycasts per screen dab.
             - Compact Screen projection / Surface brush selector, fixed-pixel size and matching cursor. UV view retains the surface brush; brush presets, pressure, spacing, grain, jitter, grayscale and undo/redo remain available.

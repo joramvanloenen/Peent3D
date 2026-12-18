@@ -14,6 +14,7 @@ import rayFrag from './shaders/ray.frag.glsl?raw';
 import layerFrag from './shaders/layer.frag.glsl?raw';
 import smartFrag from './shaders/smart.frag.glsl?raw';
 import {floatAtlas} from './atlas.js';
+import {normalizeBrush,brushTipKey,generateBrushTip,TIP_SIZE} from './brush-authoring.js';
 import regionFillFrag from './shaders/region-fill.frag.glsl?raw';
 import brushFrag from './shaders/brush.frag.glsl?raw';
 import paintDepthVert from './shaders/paint-depth.vert.glsl?raw';
@@ -1146,12 +1147,26 @@ export class PeentGPU {
     }
     return {texture:this.screenDepthTarget.texture,width:rect.width,height:rect.height};
   }
+  _brushTip(settings){
+    const brush=normalizeBrush(settings),key=brushTipKey(brush);
+    if(this.brushTipKey!==key||!this.brushTipTexture){
+      const data=generateBrushTip(brush);
+      if(!this.brushTipTexture){
+        this.brushTipTexture=new THREE.DataTexture(data,TIP_SIZE,TIP_SIZE,THREE.RedFormat,THREE.UnsignedByteType);
+        this.brushTipTexture.minFilter=this.brushTipTexture.magFilter=THREE.LinearFilter;
+        this.brushTipTexture.generateMipmaps=false;
+      }else this.brushTipTexture.image.data=data;
+      this.brushTipTexture.needsUpdate=true;this.brushTipKey=key;
+    }
+    return this.brushTipTexture;
+  }
   paint(layer,hit,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
     this.paintDabs(layer,[hit],erase,radius,hardness,strength,options);
   }
   paintDabs(layer,dabs,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
     if(!layer||!dabs?.length||!this.maps.position)return;
     const projection=options.screenProjection&&this.view==='3d'?this._screenDepth():null;
+    const tipTexture=this._brushTip(options.brush||{shape:options.shape??0,grain:options.grain??0,hardness});
     const maskId=options.maskId||null;
     const map=maskId?this.effectPaintMasks:this.paintMasks;
     const id=maskId||layer.id;
@@ -1168,9 +1183,9 @@ export class PeentGPU {
         uScreenSize:U(new THREE.Vector2(1,1)),
         uPoints:U(Array.from({length:16},()=>new THREE.Vector3())),
         uNormals:U(Array.from({length:16},()=>new THREE.Vector3(0,1,0))),
-        uPressures:U(new Float32Array(16)),uCount:U(0),
+        uPressures:U(new Float32Array(16)),uTipData:U(Array.from({length:16},()=>new THREE.Vector4(1,1,0,1))),uTipTexture:U(tipTexture),uCount:U(0),
         uRadius:U(radius),uHardness:U(hardness),uStrength:U(strength),
-        uGrain:U(0),uSeed:U(0),uBrushShape:U(0),uEditMode:U(0),uValue:U(1)
+        uEditMode:U(0),uValue:U(1)
       });
     }
     const u=this.brushMaterial.uniforms;
@@ -1184,9 +1199,7 @@ export class PeentGPU {
       u.uScreenSize.value.set(projection.width,projection.height);
     }
     u.uRadius.value=radius;u.uHardness.value=hardness;u.uStrength.value=strength;
-    u.uGrain.value=options.grain??0;
-    u.uSeed.value=options.seed??0;
-    u.uBrushShape.value=options.shape??0;
+    u.uTipTexture.value=tipTexture;
     u.uEditMode.value=maskId?(options.restore?2:1):0;
     u.uValue.value=erase?0:Math.max(0,Math.min(1,options.value??1));
     let current=source;
@@ -1198,6 +1211,7 @@ export class PeentGPU {
         u.uPoints.value[i].copy(dab.point);
         u.uNormals.value[i].copy(dab.normal);
         u.uPressures.value[i]=dab.pressure??1;
+        u.uTipData.value[i].fromArray(dab.tip||[1,1,0,1]);
       }
       u.uPrevious.value=current.texture;
       this._draw(this.brushMaterial,this.brushScratch);

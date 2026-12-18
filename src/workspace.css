@@ -295,3 +295,53 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .quick-group .fill-mode-group button[aria-pressed="true"]{position:relative;z-index:1;background:#423327;border-color:#80583e;color:#ffad72}
 
 .quick-group #brush-projection{max-width:145px;width:auto}
+
+/* Authoring workspace: distinct gallery + live stamp editor, using the
+   application's compact dark controls instead of a copied painter UI. */
+.brush-workshop{box-sizing:border-box;width:min(990px,calc(100vw - 28px));height:min(685px,calc(100vh - 28px));max-width:none;max-height:none;padding:0;border:1px solid #46515e;border-radius:10px;background:#23282f;color:var(--text);box-shadow:0 20px 70px #0009;overflow:hidden}
+.brush-workshop[open]{display:flex;flex-direction:column}
+.brush-workshop::backdrop{background:#090c10c4}
+.brush-workshop-header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #3b434e;background:#2c323b}
+.brush-workshop-header h2{margin:0;font-size:16px;font-weight:650;letter-spacing:-.3px}
+#brush-workshop-close{width:28px;padding:0;font-size:20px}
+.brush-workshop-body{min-height:0;flex:1;display:grid;grid-template-columns:255px minmax(0,1fr)}
+.brush-workshop-gallery{min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px;border-right:1px solid #3b434e;background:#20252a}
+.brush-gallery-header h3{margin:0;font-size:12px;font-weight:650}
+#brush-gallery-search{width:100%;height:29px}
+.brush-gallery-filters,.brush-library-actions{display:flex;gap:5px}
+.brush-gallery-filters button,.brush-library-actions button{flex:1}
+.brush-gallery-filters button[aria-pressed=true]{background:#423327;border-color:#80583e;color:#ffad72}
+.brush-gallery-grid{flex:1;min-height:0;overflow:auto;align-content:start;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;scrollbar-width:thin}
+.brush-gallery-card{display:flex;flex-flow:column;align-items:stretch;justify-content:flex-start;gap:4px;min-width:0;height:78px;padding:4px;border:1px solid #39414b;background:#282e35;border-radius:5px;overflow:hidden}
+.brush-gallery-card[aria-pressed=true]{border-color:#f28c40;background:#3a312b;color:#ffca9f;box-shadow:inset 0 0 0 1px #f28c4044}
+.brush-gallery-card canvas{width:100%;height:48px;display:block;border-radius:3px;object-fit:contain;background:#171b20}
+.brush-gallery-card span{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:16px}
+.brush-empty{grid-column:1/-1;color:var(--muted);font-size:11px}
+.brush-workshop-editor{min-width:0;min-height:0;display:flex;flex-direction:column;padding:12px 14px;gap:10px}
+.brush-name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.brush-name-row input{min-width:100px;flex:1}
+.brush-name-row button{white-space:nowrap}
+.brush-preview-row{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:5px;background:#191e23;border:1px solid #3e4650;border-radius:6px}
+.brush-preview-row canvas{width:100%;height:122px;object-fit:contain;display:block;background:#171b20;border-radius:3px}
+#brush-tip-preview{align-self:center;height:auto;aspect-ratio:1;border:1px solid #343c45}
+.brush-editor-tabs{display:flex;gap:4px;flex-wrap:wrap;padding:3px;background:#181d22;border:1px solid #3a434d;border-radius:6px}
+.brush-editor-tabs button{flex:1;min-width:54px;background:transparent;border:0;color:#aab4bf;font-size:11px;padding:0 7px}
+.brush-editor-tabs button.selected{background:#3e342b;color:#ffb77f}
+.brush-editor-fields{min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;align-content:start;scrollbar-width:thin;padding:4px 3px 8px}
+.brush-editor-fields .number-control{min-width:0;margin:0;grid-template-columns:minmax(65px,1fr) minmax(85px,1.35fr) 24px}
+.brush-editor-fields .scrub-label{font-size:11px;white-space:normal;line-height:1.15}
+.brush-editor-fields .scrub-field{width:100%;min-width:0}
+.brush-editor-fields .scrub-field input[type=number]{width:49px;flex-basis:49px}
+.brush-check,.brush-select-row{display:flex;align-items:center;gap:8px;min-height:28px;color:#c1cad5;font-size:11px}
+.brush-select-row{justify-content:space-between}
+.brush-select-row select{max-width:60%;min-width:90px}
+.brush-workshop-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;background:#292f37;border-top:1px solid #3b434e}
+.brush-workshop-status{font-size:11px;color:#bec8d2;min-height:14px}
+.brush-workshop-status.error{color:#ff997a}
+#brush-use{min-width:110px}
+#btn-brush-workshop{width:27px;padding:0}
+@media(max-width:760px){.brush-workshop-body{grid-template-columns:185px minmax(0,1fr)}.brush-workshop-gallery{padding:8px}.brush-gallery-grid{grid-template-columns:1fr}.brush-editor-fields{grid-template-columns:1fr}.brush-preview-row{grid-template-columns:64px minmax(0,1fr)}.brush-workshop-editor{padding:8px}}
+.brush-test-pad{min-height:80px;flex:1;display:flex;flex-direction:column;gap:6px;border-top:1px solid #3b434e;padding-top:8px}
+.brush-test-header{display:flex;justify-content:space-between;align-items:center;color:#aab4bf;font-size:11px}
+.brush-test-header button{height:24px;padding:0 10px}
+.brush-test-canvas{display:block;width:100%;height:100%;min-height:50px;flex:1;background:#171b20;border:1px solid #3e4650;border-radius:5px;touch-action:none;cursor:crosshair}

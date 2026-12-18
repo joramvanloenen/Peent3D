@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.10.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.11.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -303,3 +303,16 @@ Original OBJ polygon IDs survive Auto UV and compact project saves. Mesh and UV 
 - The screen brush size is its diameter in logical viewport pixels, independent of camera zoom and texture resolution. The cursor matches the footprint; **[ / ]** resize either mode. Presets, pressure, spacing, grain, jitter, flow, grayscale value, color layers, mask corrections and undo/redo continue to work.
 - The visibility buffer holds exact visible triangle IDs and reciprocal-depth planes, and is rebuilt only after camera, viewport size or mesh changes. Screen-space strokes interpolate without CPU raycasts. Only the visible side can be projected; rotate around the model to paint obscured areas. UV overlap and insufficient texture resolution or island padding still limit independent/seamless results.
 - Run `npm run test:projection-ui` after building to exercise GPU pixel readbacks on two steeply folded faces with split UVs and a hidden rear plane, erase/undo, continuous strokes, camera changes and smart-mask restoration.
+
+
+## v0.11.0 — Brush workshop
+
+Open **Brushes** in the top toolbar or the compact brush settings button next to the preset selector. The workshop has a searchable gallery, tip and stroke previews and an interactive test pad. Choose a starter or edit the current working brush, then **Use brush** to apply it or **Save new** to create a named preset. Custom presets can be updated and deleted; built-ins are read-only. The gallery is stored locally (up to 80 custom brushes) and can be exported/imported as a Peent3D JSON brush library.
+
+- **Tip:** procedural round, chalk, scratch, square, speckle and bristle tips; import PNG/JPEG/WebP as an alpha/grayscale tip. Images are converted to 128×128 coverage masks, using transparency for transparent images and luminance for opaque images. Invert coverage if needed. Set screen diameter, surface radius, hardness, spacing, roundness and angle.
+- **Dynamics:** size, angle and roundness jitter, minimum size/roundness, optional pressure size/roundness, stroke-direction rotation and X/Y flip jitter.
+- **Scatter:** 0–1000% of the brush diameter, along one or both axes, up to 8 stamps per dab with count jitter.
+- **Texture:** grain, clouds, cells and fibers with amount and scale. **Dual tip:** second procedural tip with count, spacing, size, scatter and multiply/maximum/subtract combine.
+- **Transfer:** flow, flow jitter, optional pen-pressure flow and stroke smoothing. Use the same authored tip on screen-projected and surface brushes, color layers and smart-mask corrections.
+- Settings are for grayscale mask coverage driving editable material layers, not per-pixel RGB painting. Photoshop ABR files and Photoshop-specific wet-paint/color-dynamics simulations are not implemented. Share custom brushes with the JSON library instead.
+- Run `npm run test:brush-ui` after building to exercise gallery persistence, preview, test pad, import/export, and pixel-readback of an imported asymmetric tip on the GPU.

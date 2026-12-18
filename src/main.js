@@ -16,7 +16,9 @@ import {createOperationProgress} from './operation-progress.js';
 import {createMaskPresetBrowser,renderPresetThumbnail} from './mask-preset-browser.js';
 import {createMaterialBrowser} from './material-browser.js';
 import {createColorPicker} from './color-picker.js';
-import {BRUSH_PRESETS,findBrushPreset,spacedDabs,strokePressure,screenBrushHit} from './brush-presets.js';
+import {spacedDabs,strokePressure,screenBrushHit} from './brush-presets.js';
+import {BUILTIN_BRUSHES,normalizeBrush,expandBrushDabs} from './brush-authoring.js';
+import {createBrushWorkshop} from './brush-workshop.js';
 
 const $=id=>document.getElementById(id);
 const maskDescription={
@@ -152,8 +154,9 @@ let paintTarget='layer',strokeLayerId=null,strokeMaskId=null,strokeLastHit=null;
 let paintQueue=[],paintRAF=0,paintSeed=0,strokeInputRAF=0,pendingStrokeEvent=null;
 let brushPreset='soft',brushShape=0,brushRadius=.17,brushHardness=.17,brushStrength=.48;
 let screenBrushSize=56,strokeScreen=false;
+let brushRecipe=normalizeBrush(BUILTIN_BRUSHES[0]),brushRevision=0,strokeBrush=null,strokeDabIndex=0,strokeRaw=null;
 const screenPainting=()=>!uvTab&&brushProjection==='screen';
-const strokeRadius=()=>strokeScreen?screenBrushSize*.5:brushRadius;
+const strokeRadius=()=>strokeScreen?(strokeBrush?.screenSize??screenBrushSize)*.5:(strokeBrush?.radius??brushRadius);
 let brushGrain=0,brushSpacing=.23,brushJitter=0;
 const BRUSH_DEFAULTS={brushRadius:.17,brushHardness:.17,brushStrength:.48,
  brushGrain:0,brushSpacing:.23,brushJitter:0};
@@ -185,6 +188,8 @@ try{
 gpu.layers=layers;
 const screenProjectionAvailable=gpu.renderer.extensions.has('EXT_color_buffer_float');
 let brushProjection=screenProjectionAvailable?'screen':'surface';
+const brushWorkshop=createBrushWorkshop({getCurrent:workingBrush,onApply:recipe=>{if(!['paint','erase','restore'].includes(tool))setTool('paint',false);applyBrushRecipe(recipe);},onLibraryChange:()=>{brushRevision++;renderQuickToolbar();},onStatus:status,saveFile:writeFile});
+$('btn-brush-library').onclick=()=>{if(!busy){if(painting)stop();brushWorkshop.open();}};
 const materialBrowser=createMaterialBrowser({
  starterLayers:presets,
  getLayers:()=>layers,
@@ -237,7 +242,7 @@ function beginOperation(name,message){
   clearTimeout(settleTimer);
   if(paintRAF)cancelAnimationFrame(paintRAF);
   if(strokeInputRAF)cancelAnimationFrame(strokeInputRAF);strokeInputRAF=0;pendingStrokeEvent=null;
-  paintRAF=0;paintQueue=[];painting=false;strokeScreen=false;gpu.endScreenStroke();
+  paintRAF=0;paintQueue=[];painting=false;strokeScreen=false;strokeBrush=null;strokeRaw=null;gpu.endScreenStroke();
   $('brush-cursor').hidden=true;
   for(const panel of operationPanels)panel.inert=true;
   operation.begin(name,message);
@@ -463,15 +468,23 @@ function newColorPaintLayer(){
  mark(at);renderLayers();renderProperties();refreshPreview();
  status('New color layer · '+(tool==='fill'?'click a region to reveal the material':'paint to reveal the material'));
 }
+function workingBrush(){
+ return normalizeBrush({...brushRecipe,id:brushPreset,shape:brushShape,radius:brushRadius,screenSize:screenBrushSize,
+  hardness:brushHardness,strength:brushStrength,spacing:brushSpacing,grain:brushGrain,scatter:brushJitter});
+}
+function applyBrushRecipe(recipe){
+ const p=normalizeBrush(recipe);brushRecipe=p;brushPreset=p.id;brushShape=p.shape;
+ brushRadius=p.radius;screenBrushSize=p.screenSize;brushHardness=p.hardness;brushStrength=p.strength;
+ brushSpacing=p.spacing;brushGrain=p.grain;brushJitter=p.scatter;brushRevision++;renderProperties();
+}
 function pickBrush(id){
- const p=findBrushPreset(id);brushPreset=p.id;brushShape=p.shape;brushRadius=p.radius;brushHardness=p.hardness;brushStrength=p.strength;
- brushSpacing=p.spacing;brushGrain=p.grain;brushJitter=p.jitter;screenBrushSize=Math.max(4,Math.round(p.radius*330));renderProperties();
+ const p=brushWorkshop.find(id);if(p)applyBrushRecipe(p);
 }
 let quickToolbarKey='';
 function renderQuickToolbar(){
  const material=$('quick-material'),brush=$('quick-brush');
  const layer=currentLayer(),activeTool=tool==='sample'?sampleReturnTool:tool,active=['paint','erase','restore','fill'].includes(activeTool);
- const key=JSON.stringify([layer?.id,activeTool,busy,!!gpu.maps.position,brushPreset,brushRadius,brushHardness,brushStrength,brushValue,fillMode,uvTab,brushProjection,screenBrushSize]);
+ const key=JSON.stringify([layer?.id,activeTool,busy,!!gpu.maps.position,brushPreset,brushRadius,brushHardness,brushStrength,brushValue,fillMode,uvTab,brushProjection,screenBrushSize,brushRevision]);
  if(key===quickToolbarKey)return;
  quickToolbarKey=key;
  material.replaceChildren();brush.replaceChildren();
@@ -498,8 +511,11 @@ function renderQuickToolbar(){
    projection.value=brushProjection;projection.onchange=()=>{if(painting)stop();brushProjection=projection.value;$('brush-cursor').hidden=true;renderQuickToolbar();};brush.append(projection);
  }
  const select=document.createElement('select');select.id='brush-preset';select.title='Brush preset';select.setAttribute('aria-label','Brush preset');
- for(const p of BRUSH_PRESETS){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o);}
+ const available=brushWorkshop.presets();
+ if(!available.some(p=>p.id===brushPreset))available.push(workingBrush());
+ for(const p of available){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o);}
  select.value=brushPreset;select.onchange=()=>pickBrush(select.value);brush.append(select);
+ const edit=button('',()=>brushWorkshop.open());edit.append(icon('settings'));edit.id='btn-brush-workshop';edit.title='Open brush settings and preset gallery';edit.setAttribute('aria-label','Open brush workshop');brush.append(edit);
  if(screenPainting())slider('Size (px)','quick-size',4,600,1,screenBrushSize,v=>screenBrushSize=v);
  else slider('Size','quick-size',.005,.6,.005,brushRadius,v=>brushRadius=v);
  slider('Hardness','quick-hardness',.01,.99,.01,brushHardness,v=>brushHardness=v);
@@ -798,10 +814,11 @@ function renderProperties(){
  root.append(maskActions);
  if(tool==='fill')return;
  section('Brush dynamics');
+ const editBrush=button('Edit brush / gallery',()=>brushWorkshop.open());editBrush.className='wide';root.append(editBrush);
  for(const [name,key,min,max,step,get,set] of [
-   ['Spacing','brushSpacing',.07,.75,.01,()=>brushSpacing,v=>brushSpacing=v],
+   ['Spacing','brushSpacing',.07,1.5,.01,()=>brushSpacing,v=>brushSpacing=v],
    ['Grain','brushGrain',0,1,.01,()=>brushGrain,v=>brushGrain=v],
-   ['Jitter','brushJitter',0,.75,.01,()=>brushJitter,v=>brushJitter=v]
+   ['Scatter','brushJitter',0,10,.01,()=>brushJitter,v=>brushJitter=v]
  ]){
    root.append(numericControl({name,value:get(),min,max,step,defaultValue:BRUSH_DEFAULTS[key],onChange:set}));
  }
@@ -949,10 +966,10 @@ function queueStrokeDabs(){
    paintRAF=0;
    const layer=layers.find(l=>l.id===strokeLayerId);
    if(!layer||strokeMaskId&&!layer.masks.some(m=>m.id===strokeMaskId&&!isModifier(m.mask))||!strokeMaskId&&layer.paintMaskEnabled===false){paintQueue=[];return;}
-   const batches=paintQueue.splice(0,paintQueue.length);
-   gpu.paintDabs(layer,batches,tool==='erase',strokeRadius(),brushHardness,brushStrength,{
+   const batches=paintQueue.splice(0,128);
+   gpu.paintDabs(layer,batches,tool==='erase',strokeRadius(),strokeBrush?.hardness??brushHardness,strokeBrush?.strength??brushStrength,{
      maskId:strokeMaskId,restore:tool==='restore',screenProjection:strokeScreen,
-     shape:brushShape,grain:brushGrain,seed:paintSeed,value:brushValue
+     brush:strokeBrush||workingBrush(),value:brushValue
    });
    // GPU uses the cached generator; painting invalidates only the affected
    // layer's output, not its baked maps nor generator settings.
@@ -996,6 +1013,7 @@ canvas.addEventListener('pointerdown',e=>{
  if(!hit)return;
  if(tool==='fill'){e.preventDefault();void applyFill(layer,maskId,hit.triangle);return;}
  painting=true;strokeScreen=projected;strokeLayerId=layer.id;strokeMaskId=maskId;
+ strokeBrush=workingBrush();strokeDabIndex=0;strokeRaw=null;
  if(strokeScreen)gpu.beginScreenStroke();
  strokeLastHit=null;paintSeed++;
  gpu.beginPaintStroke(layer,maskId);
@@ -1014,17 +1032,23 @@ canvas.addEventListener('pointermove',e=>{
    strokeInputRAF=0;const ev=pendingStrokeEvent;pendingStrokeEvent=null;if(ev)stroke(ev);
  });
 });
-function stroke(e,existingHit=null){
+function stroke(e,existingHit=null,final=false){
  if(!painting)return;
+ strokeRaw=e;
  const hit=existingHit||(strokeScreen?screenBrushHit(e,canvas.getBoundingClientRect()):hitForEvent(e));
  if(!hit)return;
  hit.pressure=strokePressure(e);
- const dabs=spacedDabs(strokeLastHit,hit,strokeRadius(),brushSpacing,{
-   max:strokeScreen?96:48,jitter:brushJitter,seed:paintSeed+paintQueue.length
- });
+ const settings=strokeBrush||workingBrush();
+ if(!final&&settings.smoothing>0&&strokeLastHit){
+   hit.point.lerpVectors(strokeLastHit.point,hit.point,1-settings.smoothing);
+   hit.normal.lerpVectors(strokeLastHit.normal,hit.normal,1-settings.smoothing).normalize();
+ }
+ const dabs=spacedDabs(strokeLastHit,hit,strokeRadius(),settings.spacing,{max:strokeScreen?96:48});
  if(dabs.length){
-   paintQueue.push(...dabs);
-   queueStrokeDabs();
+   paintQueue.push(...expandBrushDabs(dabs,settings,strokeRadius(),{
+     seed:paintSeed,index:strokeDabIndex,previous:strokeLastHit,screen:strokeScreen
+   }));
+   strokeDabIndex+=dabs.length;queueStrokeDabs();
    strokeLastHit=hit;
  }
 }
@@ -1032,21 +1056,22 @@ function stop(){
  if(!painting)return;
  if(strokeInputRAF)cancelAnimationFrame(strokeInputRAF);strokeInputRAF=0;
  if(pendingStrokeEvent)stroke(pendingStrokeEvent);pendingStrokeEvent=null;
+ if(strokeBrush?.smoothing>0&&strokeRaw)stroke(strokeRaw,null,true);
  painting=false;
  try{
  if(paintRAF){cancelAnimationFrame(paintRAF);paintRAF=0;}
  if(paintQueue.length){
    const layer=layers.find(l=>l.id===strokeLayerId);
    if(layer){
-     gpu.paintDabs(layer,paintQueue.splice(0),tool==='erase',strokeRadius(),brushHardness,brushStrength,{
+     gpu.paintDabs(layer,paintQueue.splice(0),tool==='erase',strokeRadius(),strokeBrush?.hardness??brushHardness,strokeBrush?.strength??brushStrength,{
        maskId:strokeMaskId,restore:tool==='restore',screenProjection:strokeScreen,
-       shape:brushShape,grain:brushGrain,seed:paintSeed,value:brushValue
+       brush:strokeBrush||workingBrush(),value:brushValue
      });
      mark(layers.indexOf(layer),null,strokeMaskId,false);
    }
  }
  }finally{
-  strokeLastHit=null;strokeLayerId=null;strokeMaskId=null;strokeScreen=false;gpu.endScreenStroke();
+  strokeLastHit=null;strokeLayerId=null;strokeMaskId=null;strokeScreen=false;strokeBrush=null;strokeRaw=null;gpu.endScreenStroke();
   scheduleFinalize(120);
  }
 }
@@ -1274,7 +1299,7 @@ window.addEventListener('blur',()=>{if(painting)stop();temporaryNavigation(false
 canvas.addEventListener('pointerdown',e=>{if(e.altKey&&!busy&&!uvTab)temporaryNavigation(true);},true);
 canvas.addEventListener('pointerup',e=>{if(!e.altKey)temporaryNavigation(false);});
 window.addEventListener('keydown',e=>{
-  if(busy)return;
+  if(busy||brushWorkshop.isOpen)return;
   if(e.key==='Alt'&&!e.ctrlKey){e.preventDefault();temporaryNavigation(true);return;}
   if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement||colorPicker.isOpen)return;
   if(e.ctrlKey&&e.key.toLowerCase()==='z'){

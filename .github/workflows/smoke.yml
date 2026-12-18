@@ -35,6 +35,9 @@ jobs:
       - name: Verify depth-tested screen projection across sharp UV seams
         run: npm run test:projection-ui
         timeout-minutes: 10
+      - name: Verify authored brush tips, persistent gallery and painting
+        run: npm run test:brush-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12
