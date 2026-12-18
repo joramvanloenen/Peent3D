@@ -16,6 +16,8 @@ import smartFrag from './shaders/smart.frag.glsl?raw';
 import {floatAtlas} from './atlas.js';
 import regionFillFrag from './shaders/region-fill.frag.glsl?raw';
 import brushFrag from './shaders/brush.frag.glsl?raw';
+import paintDepthVert from './shaders/paint-depth.vert.glsl?raw';
+import paintDepthFrag from './shaders/paint-depth.frag.glsl?raw';
 import maskPaintFrag from './shaders/mask-paint.frag.glsl?raw';
 import {buildUVPicker} from './uv-picking.js';
 import normalFrag from './shaders/normal.frag.glsl?raw';
@@ -95,6 +97,9 @@ export class PeentGPU {
     this.effectPaintMasks=new Map();this.effectPaintComposites=new Map();
     this.dirtyPaintEffects=new Set();this.paintUndo=[];this.paintRedo=[];
     this.brushScratch=null;this.brushMaterial=null;this.maskPaintMaterial=null;
+    this.screenDepthScene=new THREE.Scene();
+    this.screenDepthTarget=null;this.screenDepthKey=null;this.screenDepthMesh=null;
+    this.screenStrokeActive=false;
     this.whiteTexture=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);this.whiteTexture.needsUpdate=true;
     this.dirtyFrom=0;
     this.seamFixEnabled=true;this.seamFixWidth=3.5;
@@ -122,13 +127,13 @@ export class PeentGPU {
     requestAnimationFrame(()=>this._animate());
     // Avoid competing viewport draws/backpressure while submitting bake batches.
     if(this.baking||this._deferPresentation)return;
-    this.controls.update();
+    if(!this.screenStrokeActive)this.controls.update();
     // Drawing the same million-triangle mesh 60 times a second is wasted
     // work and can saturate the GPU queue before the next import or bake.
     if(this._needsRender)this._renderView();
   }
   _renderView(){
-    this.controls.update();
+    if(!this.screenStrokeActive)this.controls.update();
     this._needsRender=false;
     this.renderer.setRenderTarget(null);
     if(this.view==='uv'){
@@ -145,6 +150,8 @@ export class PeentGPU {
   }
   setGeometry(result,{deferPresentation=false}={}){
     this._deferPresentation=deferPresentation;
+    this.endScreenStroke();
+    this._invalidateScreenDepth(true);
     const oldGeometries=new Set([this.model?.geometry,this.mesh?.geometry,this.bakeGeometry]);
     if(this.mesh)this.scene.remove(this.mesh);
     if(this.uvMesh)this.uvScene.remove(this.uvMesh);
@@ -213,6 +220,7 @@ export class PeentGPU {
     this.frame();
   }
   _installBakeGeometry(geometry){
+    this._invalidateScreenDepth();
     this.bakeGeometry=geometry;
     if(this.uvMesh)this.uvScene.remove(this.uvMesh);
     this.uvMesh=new THREE.Mesh(geometry,null);
@@ -1087,11 +1095,63 @@ export class PeentGPU {
     this.markDirty(Math.max(0,this.layers.indexOf(layer)),{smart:!!maskId,maskId,effectChanged:false});
     return true;
   }
+  _invalidateScreenDepth(dispose=false){
+    this.screenDepthKey=null;
+    if(this.screenDepthMesh)this.screenDepthScene.remove(this.screenDepthMesh);
+    this.screenDepthMesh=null;
+    if(dispose){this.screenDepthTarget?.dispose();this.screenDepthTarget=null;}
+  }
+  beginScreenStroke(){
+    // Hold the camera still while pointer samples are interpolated in its
+    // screen plane. Alt navigation ends the stroke before moving the camera.
+    this.screenStrokeActive=true;
+    this.camera.updateMatrixWorld(true);
+  }
+  endScreenStroke(){this.screenStrokeActive=false;}
+  _screenDepth(){
+    const camera=this.camera,rect=this.renderer.domElement.getBoundingClientRect();
+    camera.updateMatrixWorld(true);
+    const size=this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const limit=this.renderer.capabilities.maxTextureSize;
+    const scale=Math.min(1,limit/Math.max(1,size.x,size.y));
+    const w=Math.max(1,Math.floor(size.x*scale)),h=Math.max(1,Math.floor(size.y*scale));
+    if(!this.screenDepthTarget||this.screenDepthTarget.width!==w||this.screenDepthTarget.height!==h){
+      this.screenDepthTarget?.dispose();
+      this.screenDepthTarget=new THREE.WebGLRenderTarget(w,h,{
+        type:THREE.FloatType,format:THREE.RGBAFormat,depthBuffer:true,stencilBuffer:false,
+        minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,generateMipmaps:false
+      });
+      this.screenDepthKey=null;
+    }
+    const key=[w,h,...camera.matrixWorldInverse.elements,...camera.projectionMatrix.elements].join(',');
+    if(!this.screenDepthMesh){
+      if(!this.screenDepthMaterial){
+        this.screenDepthMaterial=shader(paintDepthVert,paintDepthFrag,{});
+        this.screenDepthMaterial.depthTest=true;this.screenDepthMaterial.depthWrite=true;
+      }
+      this.screenDepthMesh=new THREE.Mesh(this.bakeGeometry,this.screenDepthMaterial);
+      this.screenDepthMesh.frustumCulled=false;
+      this.screenDepthScene.add(this.screenDepthMesh);
+    }
+    if(this.screenDepthKey!==key){
+      const previous=this.renderer.getRenderTarget(),clear=this.renderer.getClearColor(new THREE.Color()),alpha=this.renderer.getClearAlpha(),auto=this.renderer.autoClear;
+      try{
+        this.renderer.setRenderTarget(this.screenDepthTarget);
+        this.renderer.setClearColor(0x000000,0);this.renderer.autoClear=true;
+        this.renderer.render(this.screenDepthScene,camera);
+      }finally{
+        this.renderer.setRenderTarget(previous);this.renderer.setClearColor(clear,alpha);this.renderer.autoClear=auto;
+      }
+      this.screenDepthKey=key;
+    }
+    return {texture:this.screenDepthTarget.texture,width:rect.width,height:rect.height};
+  }
   paint(layer,hit,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
     this.paintDabs(layer,[hit],erase,radius,hardness,strength,options);
   }
   paintDabs(layer,dabs,erase=false,radius=.15,hardness=.55,strength=.7,options={}){
     if(!layer||!dabs?.length||!this.maps.position)return;
+    const projection=options.screenProjection&&this.view==='3d'?this._screenDepth():null;
     const maskId=options.maskId||null;
     const map=maskId?this.effectPaintMasks:this.paintMasks;
     const id=maskId||layer.id;
@@ -1103,6 +1163,9 @@ export class PeentGPU {
       this.brushMaterial=shader(quadVert,brushFrag,{
         uPrevious:U(source.texture),uPosition:U(this.maps.position.texture),
         uNormal:U(this.maps.worldNormal.texture),
+        uTriangleIndex:U(this.maps.triangleIndex.texture),uScreenDepth:U(this.whiteTexture),
+        uProjectionMode:U(0),uView:U(new THREE.Matrix4()),uProjection:U(new THREE.Matrix4()),
+        uScreenSize:U(new THREE.Vector2(1,1)),
         uPoints:U(Array.from({length:16},()=>new THREE.Vector3())),
         uNormals:U(Array.from({length:16},()=>new THREE.Vector3(0,1,0))),
         uPressures:U(new Float32Array(16)),uCount:U(0),
@@ -1113,6 +1176,13 @@ export class PeentGPU {
     const u=this.brushMaterial.uniforms;
     u.uPosition.value=this.maps.position.texture;
     u.uNormal.value=this.maps.worldNormal.texture;
+    u.uTriangleIndex.value=this.maps.triangleIndex.texture;
+    u.uProjectionMode.value=projection?1:0;
+    u.uScreenDepth.value=projection?.texture||this.whiteTexture;
+    if(projection){
+      u.uView.value.copy(this.camera.matrixWorldInverse);u.uProjection.value.copy(this.camera.projectionMatrix);
+      u.uScreenSize.value.set(projection.width,projection.height);
+    }
     u.uRadius.value=radius;u.uHardness.value=hardness;u.uStrength.value=strength;
     u.uGrain.value=options.grain??0;
     u.uSeed.value=options.seed??0;

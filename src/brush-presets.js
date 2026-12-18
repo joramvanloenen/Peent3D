@@ -16,6 +16,14 @@ function randomUnit(seed){
  const n=Math.sin(seed*127.1+78.233)*43758.5453;
  return n-Math.floor(n);
 }
+// Screen projection uses logical pixels, independent of zoom, DPR and
+// texture resolution. Reuse the same spacing, jitter and pressure machinery
+// on a 2D screen plane instead of interpolating across a 3D crease.
+export function screenBrushHit(event,rect){
+ if(!rect?.width||!rect?.height)return null;
+ return {point:new THREE.Vector3(event.clientX-rect.left,rect.bottom-event.clientY,0),
+   normal:new THREE.Vector3(0,0,1),pressure:strokePressure(event)};
+}
 export function spacedDabs(from,to,radius,spacingFactor=.22,{
  max=48,jitter=0,seed=1
 }={}){

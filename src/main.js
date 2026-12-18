@@ -16,7 +16,7 @@ import {createOperationProgress} from './operation-progress.js';
 import {createMaskPresetBrowser,renderPresetThumbnail} from './mask-preset-browser.js';
 import {createMaterialBrowser} from './material-browser.js';
 import {createColorPicker} from './color-picker.js';
-import {BRUSH_PRESETS,findBrushPreset,spacedDabs,strokePressure} from './brush-presets.js';
+import {BRUSH_PRESETS,findBrushPreset,spacedDabs,strokePressure,screenBrushHit} from './brush-presets.js';
 
 const $=id=>document.getElementById(id);
 const maskDescription={
@@ -151,6 +151,9 @@ const fillModes=[
 let paintTarget='layer',strokeLayerId=null,strokeMaskId=null,strokeLastHit=null;
 let paintQueue=[],paintRAF=0,paintSeed=0,strokeInputRAF=0,pendingStrokeEvent=null;
 let brushPreset='soft',brushShape=0,brushRadius=.17,brushHardness=.17,brushStrength=.48;
+let screenBrushSize=56,strokeScreen=false;
+const screenPainting=()=>!uvTab&&brushProjection==='screen';
+const strokeRadius=()=>strokeScreen?screenBrushSize*.5:brushRadius;
 let brushGrain=0,brushSpacing=.23,brushJitter=0;
 const BRUSH_DEFAULTS={brushRadius:.17,brushHardness:.17,brushStrength:.48,
  brushGrain:0,brushSpacing:.23,brushJitter:0};
@@ -180,6 +183,8 @@ try{
  $('gpu-info').textContent='GPU · '+gpu.gpuName;
 }catch(error){$('viewport').textContent='GPU initialization failed: '+error.message;throw error;}
 gpu.layers=layers;
+const screenProjectionAvailable=gpu.renderer.extensions.has('EXT_color_buffer_float');
+let brushProjection=screenProjectionAvailable?'screen':'surface';
 const materialBrowser=createMaterialBrowser({
  starterLayers:presets,
  getLayers:()=>layers,
@@ -232,7 +237,7 @@ function beginOperation(name,message){
   clearTimeout(settleTimer);
   if(paintRAF)cancelAnimationFrame(paintRAF);
   if(strokeInputRAF)cancelAnimationFrame(strokeInputRAF);strokeInputRAF=0;pendingStrokeEvent=null;
-  paintRAF=0;paintQueue=[];painting=false;
+  paintRAF=0;paintQueue=[];painting=false;strokeScreen=false;gpu.endScreenStroke();
   $('brush-cursor').hidden=true;
   for(const panel of operationPanels)panel.inert=true;
   operation.begin(name,message);
@@ -460,13 +465,13 @@ function newColorPaintLayer(){
 }
 function pickBrush(id){
  const p=findBrushPreset(id);brushPreset=p.id;brushShape=p.shape;brushRadius=p.radius;brushHardness=p.hardness;brushStrength=p.strength;
- brushSpacing=p.spacing;brushGrain=p.grain;brushJitter=p.jitter;renderProperties();
+ brushSpacing=p.spacing;brushGrain=p.grain;brushJitter=p.jitter;screenBrushSize=Math.max(4,Math.round(p.radius*330));renderProperties();
 }
 let quickToolbarKey='';
 function renderQuickToolbar(){
  const material=$('quick-material'),brush=$('quick-brush');
  const layer=currentLayer(),activeTool=tool==='sample'?sampleReturnTool:tool,active=['paint','erase','restore','fill'].includes(activeTool);
- const key=JSON.stringify([layer?.id,activeTool,busy,!!gpu.maps.position,brushPreset,brushRadius,brushHardness,brushStrength,brushValue,fillMode]);
+ const key=JSON.stringify([layer?.id,activeTool,busy,!!gpu.maps.position,brushPreset,brushRadius,brushHardness,brushStrength,brushValue,fillMode,uvTab,brushProjection,screenBrushSize]);
  if(key===quickToolbarKey)return;
  quickToolbarKey=key;
  material.replaceChildren();brush.replaceChildren();
@@ -487,10 +492,16 @@ function renderQuickToolbar(){
   brush.append(modes);slider('Value','quick-fill-value',0,1,.01,brushValue,v=>brushValue=v);
   const invert=button('B/W',()=>{brushValue=brushValue===0?1:0;renderQuickToolbar();});invert.id='fill-invert';invert.title='Switch between black and white (X)';invert.setAttribute('aria-label','Switch fill value between black and white');brush.append(invert);
  }else{
+ if(!uvTab){
+   const projection=document.createElement('select');projection.id='brush-projection';projection.title='Screen: project through the viewport onto visible geometry. Surface: paint around a picked 3D point.';projection.setAttribute('aria-label','Brush projection');
+   for(const [id,label] of [['screen','Screen projection'],['surface','Surface brush']]){const o=document.createElement('option');o.value=id;o.textContent=label;if(id==='screen'&&!screenProjectionAvailable){o.disabled=true;o.textContent='Screen (GPU unsupported)';}projection.append(o);}
+   projection.value=brushProjection;projection.onchange=()=>{if(painting)stop();brushProjection=projection.value;$('brush-cursor').hidden=true;renderQuickToolbar();};brush.append(projection);
+ }
  const select=document.createElement('select');select.id='brush-preset';select.title='Brush preset';select.setAttribute('aria-label','Brush preset');
  for(const p of BRUSH_PRESETS){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o);}
  select.value=brushPreset;select.onchange=()=>pickBrush(select.value);brush.append(select);
- slider('Size','quick-size',.005,.6,.005,brushRadius,v=>brushRadius=v);
+ if(screenPainting())slider('Size (px)','quick-size',4,600,1,screenBrushSize,v=>screenBrushSize=v);
+ else slider('Size','quick-size',.005,.6,.005,brushRadius,v=>brushRadius=v);
  slider('Hardness','quick-hardness',.01,.99,.01,brushHardness,v=>brushHardness=v);
  slider('Flow','quick-flow',.02,1,.01,brushStrength,v=>brushStrength=v);
  if(activeTool==='paint')slider('Mask','quick-value',0,1,.01,brushValue,v=>brushValue=v);
@@ -889,10 +900,11 @@ $('channel-view').onchange=()=>{
 $('tab-3d').onclick=()=>{uvTab=false;if($('channel-view').value==='uvLayout')$('channel-view').value='material';toggleView();};
 $('tab-uv').onclick=()=>{uvTab=true;if(!gpu.maps.position&&gpu.model?.geometry.getAttribute('uv'))$('channel-view').value='uvLayout';toggleView();};
 function toggleView(){
+  if(painting)stop();
   $('brush-cursor').hidden=true;
   $('tab-3d').classList.toggle('selected',!uvTab);
   $('tab-uv').classList.toggle('selected',uvTab);
-  refreshPreview();
+  renderQuickToolbar();refreshPreview();
 }
 function setTool(name,render=true){
  if(painting)stop();
@@ -917,14 +929,14 @@ $('tool-erase').onclick=()=>setTool('erase');
 $('tool-fill').onclick=()=>setTool('fill');
 $('tool-restore').onclick=()=>setTool('restore');
 $('tool-sample').onclick=()=>{sampleTarget='foreground';setTool('sample');};
-$('btn-reset-camera').onclick=()=>gpu.frame();
+$('btn-reset-camera').onclick=()=>{if(painting)stop();gpu.frame();};
 const canvas=gpu.renderer.domElement;
 const brushCursor=$('brush-cursor');
 function updateBrushCursor(e){
  if(busy||uvTab||temporaryOrbit||!['paint','erase','restore'].includes(tool)){brushCursor.hidden=true;return;}
  const box=canvas.getBoundingClientRect();
- const distance=Math.max(.1,gpu.camera.position.distanceTo(strokeLastHit?.point||gpu.controls.target));
- const diameter=Math.max(5,Math.min(box.height*2,brushRadius*box.height/(Math.tan(gpu.camera.fov*Math.PI/360)*distance)));
+ const distance=screenPainting()?1:Math.max(.1,gpu.camera.position.distanceTo(strokeLastHit?.point||gpu.controls.target));
+ const diameter=screenPainting()?screenBrushSize:Math.max(5,Math.min(box.height*2,brushRadius*box.height/(Math.tan(gpu.camera.fov*Math.PI/360)*distance)));
  brushCursor.hidden=false;
  brushCursor.style.cssText='left:'+(e.clientX-box.left)+'px;top:'+(e.clientY-box.top)+'px;width:'+diameter+'px;height:'+diameter+'px;--inner:'+Math.round(brushHardness*100)+'%';
  brushCursor.classList.toggle('erasing',tool==='erase');
@@ -938,8 +950,8 @@ function queueStrokeDabs(){
    const layer=layers.find(l=>l.id===strokeLayerId);
    if(!layer||strokeMaskId&&!layer.masks.some(m=>m.id===strokeMaskId&&!isModifier(m.mask))||!strokeMaskId&&layer.paintMaskEnabled===false){paintQueue=[];return;}
    const batches=paintQueue.splice(0,paintQueue.length);
-   gpu.paintDabs(layer,batches,tool==='erase',brushRadius,brushHardness,brushStrength,{
-     maskId:strokeMaskId,restore:tool==='restore',
+   gpu.paintDabs(layer,batches,tool==='erase',strokeRadius(),brushHardness,brushStrength,{
+     maskId:strokeMaskId,restore:tool==='restore',screenProjection:strokeScreen,
      shape:brushShape,grain:brushGrain,seed:paintSeed,value:brushValue
    });
    // GPU uses the cached generator; painting invalidates only the affected
@@ -977,10 +989,14 @@ canvas.addEventListener('pointerdown',e=>{
  const layer=currentLayer(),maskId=paintTarget==='effect'?selectedMaskId:null;
  if(!layer||paintTarget==='effect'&&!layer.masks.some(mask=>mask.id===maskId&&!isModifier(mask.mask)))return;
  if(!maskId&&layer.paintMaskEnabled===false){status('Add a paint mask before painting');return;}
- const hit=hitForEvent(e);
+ const projected=tool!=='fill'&&screenPainting();
+ // A screen brush may start just outside the silhouette; its visible
+ // footprint still affects the model. No CPU raycast is needed.
+ const hit=projected?screenBrushHit(e,canvas.getBoundingClientRect()):hitForEvent(e);
  if(!hit)return;
  if(tool==='fill'){e.preventDefault();void applyFill(layer,maskId,hit.triangle);return;}
- painting=true;strokeLayerId=layer.id;strokeMaskId=maskId;
+ painting=true;strokeScreen=projected;strokeLayerId=layer.id;strokeMaskId=maskId;
+ if(strokeScreen)gpu.beginScreenStroke();
  strokeLastHit=null;paintSeed++;
  gpu.beginPaintStroke(layer,maskId);
  canvas.setPointerCapture(e.pointerId);
@@ -1000,11 +1016,11 @@ canvas.addEventListener('pointermove',e=>{
 });
 function stroke(e,existingHit=null){
  if(!painting)return;
- const hit=existingHit||hitForEvent(e);
+ const hit=existingHit||(strokeScreen?screenBrushHit(e,canvas.getBoundingClientRect()):hitForEvent(e));
  if(!hit)return;
  hit.pressure=strokePressure(e);
- const dabs=spacedDabs(strokeLastHit,hit,brushRadius,brushSpacing,{
-   max:48,jitter:brushJitter,seed:paintSeed+paintQueue.length
+ const dabs=spacedDabs(strokeLastHit,hit,strokeRadius(),brushSpacing,{
+   max:strokeScreen?96:48,jitter:brushJitter,seed:paintSeed+paintQueue.length
  });
  if(dabs.length){
    paintQueue.push(...dabs);
@@ -1017,19 +1033,22 @@ function stop(){
  if(strokeInputRAF)cancelAnimationFrame(strokeInputRAF);strokeInputRAF=0;
  if(pendingStrokeEvent)stroke(pendingStrokeEvent);pendingStrokeEvent=null;
  painting=false;
+ try{
  if(paintRAF){cancelAnimationFrame(paintRAF);paintRAF=0;}
  if(paintQueue.length){
    const layer=layers.find(l=>l.id===strokeLayerId);
    if(layer){
-     gpu.paintDabs(layer,paintQueue.splice(0),tool==='erase',brushRadius,brushHardness,brushStrength,{
-       maskId:strokeMaskId,restore:tool==='restore',
+     gpu.paintDabs(layer,paintQueue.splice(0),tool==='erase',strokeRadius(),brushHardness,brushStrength,{
+       maskId:strokeMaskId,restore:tool==='restore',screenProjection:strokeScreen,
        shape:brushShape,grain:brushGrain,seed:paintSeed,value:brushValue
      });
      mark(layers.indexOf(layer),null,strokeMaskId,false);
    }
  }
- strokeLastHit=null;strokeLayerId=null;strokeMaskId=null;
- scheduleFinalize(120);
+ }finally{
+  strokeLastHit=null;strokeLayerId=null;strokeMaskId=null;strokeScreen=false;gpu.endScreenStroke();
+  scheduleFinalize(120);
+ }
 }
 canvas.addEventListener('pointerup',e=>{stop(e);renderLayers();});
 canvas.addEventListener('pointercancel',stop);
@@ -1251,7 +1270,7 @@ function temporaryNavigation(active){
  canvas.style.cursor=active?'grab':'crosshair';
 }
 window.addEventListener('keyup',e=>{if(e.key==='Alt')temporaryNavigation(false);});
-window.addEventListener('blur',()=>temporaryNavigation(false));
+window.addEventListener('blur',()=>{if(painting)stop();temporaryNavigation(false);});
 canvas.addEventListener('pointerdown',e=>{if(e.altKey&&!busy&&!uvTab)temporaryNavigation(true);},true);
 canvas.addEventListener('pointerup',e=>{if(!e.altKey)temporaryNavigation(false);});
 window.addEventListener('keydown',e=>{
@@ -1269,7 +1288,10 @@ window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==='Escape'&&tool==='sample'){setTool(sampleReturnTool);return;}
   if(e.key==='['||e.key===']'){
-   e.preventDefault();brushRadius=Math.max(.005,Math.min(.6,Math.round(brushRadius*(e.key===']'?1.2:1/1.2)*200)/200));renderQuickToolbar();return;
+   e.preventDefault();const factor=e.key===']'?1.2:1/1.2;
+   if(screenPainting())screenBrushSize=Math.max(4,Math.min(600,Math.round(screenBrushSize*factor)));
+   else brushRadius=Math.max(.005,Math.min(.6,Math.round(brushRadius*factor*200)/200));
+   renderQuickToolbar();return;
   }
   if(e.key.toLowerCase()==='x'&&tool==='fill'){brushValue=brushValue===0?1:0;renderQuickToolbar();return;}
   if(e.key.toLowerCase()==='x'&&['paint','erase'].includes(tool)){setTool(tool==='erase'?'paint':'erase');return;}
@@ -1281,13 +1303,22 @@ window.addEventListener('keydown',e=>{
   if(e.key.toLowerCase()==='g')setTool('fill');
  if(e.key.toLowerCase()==='r')setTool('restore');
   if(e.key.toLowerCase()==='v')setTool('orbit');
-  if(e.key.toLowerCase()==='f')gpu.frame();
+  if(e.key.toLowerCase()==='f'){if(painting)stop();gpu.frame();}
 });
 renderLayers();renderProperties();refreshPreview();
 initializeWorkspace();
 if(new URLSearchParams(location.search).get('smoke')==='1'){
   $('resolution').value='256';
   $('samples').value='8';
+  window.__peentTestCamera=(position,target=[0,0,0])=>{
+    gpu.camera.position.fromArray(position);gpu.controls.target.fromArray(target);gpu.controls.update();
+    gpu.camera.updateMatrixWorld(true);gpu._needsRender=true;
+  };
+  window.__peentProjectPoint=(point)=>{
+    gpu.camera.updateMatrixWorld(true);
+    const p=new THREE.Vector3().fromArray(point).project(gpu.camera),box=canvas.getBoundingClientRect();
+    return [box.left+(p.x+1)*box.width/2,box.top+(1-p.y)*box.height/2];
+  };
   window.__peentPick3D=(x,y)=>{const hit=gpu.pick(x,y);return hit?.uv?.toArray()??null;};
   window.__peentReadPaintPixel=(u,v,effect=false)=>{
     const rt=effect?gpu.effectPaintMasks.get(selectedMaskId):gpu.paintMasks.get(selected);

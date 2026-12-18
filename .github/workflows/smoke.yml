@@ -32,6 +32,9 @@ jobs:
       - name: Verify triangle, polygon, mesh and UV chunk fills
         run: npm run test:fill-ui
         timeout-minutes: 10
+      - name: Verify depth-tested screen projection across sharp UV seams
+        run: npm run test:projection-ui
+        timeout-minutes: 10
       - name: Bake 405,000 triangles at full mesh resolution
         run: npm run test:dense-ui
         timeout-minutes: 12

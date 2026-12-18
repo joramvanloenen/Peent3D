@@ -293,3 +293,5 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .quick-group .fill-mode-group button:first-child{border-radius:5px 0 0 5px;margin-left:0}
 .quick-group .fill-mode-group button:last-child{border-radius:0 5px 5px 0}
 .quick-group .fill-mode-group button[aria-pressed="true"]{position:relative;z-index:1;background:#423327;border-color:#80583e;color:#ffad72}
+
+.quick-group #brush-projection{max-width:145px;width:auto}

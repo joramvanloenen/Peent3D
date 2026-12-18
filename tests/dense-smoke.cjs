@@ -44,9 +44,28 @@ const {spawn}=require('node:child_process');
     assert.match(await page.locator('#mesh-info').innerText(),/405,000 tris/);
     assert.ok(workerCount>=5,'All five full-resolution analyses use workers');
     assert.ok(await page.evaluate(()=>window.bakeBusyFrames)>10,'The UI keeps rendering during the bake');
+    // Exercise projected painting against hundreds of thousands of actual
+    // triangles; the visibility atlas must keep full 24-bit IDs.
+    await page.evaluate(()=>window.__peentTestCamera([0,4.5,.1]));
+    await page.locator('#tool-paint').click();await page.locator('#btn-color-paint').click();
+    assert.equal(await page.locator('#brush-projection').inputValue(),'screen');
+    await page.locator('#brush-preset').selectOption('hard');
+    for(const [id,value] of [['quick-flow','1'],['quick-size','60'],['quick-hardness','.99']]){
+      await page.locator('#'+id).fill(value);await page.locator('#'+id).press('Enter');
+    }
+    const coords=await page.evaluate(()=>{
+      const sample=[.78,.78],encoded=window.__peentReadBakedPixel('triangleIndex',...sample);
+      const triangle=encoded[0]+encoded[1]*256+encoded[2]*65536;
+      const pos=window.__peentReadBakedPixel('position',...sample).slice(0,3);
+      return {triangle,point:window.__peentProjectPoint(pos)};
+    });
+    assert.ok(coords.triangle>65535,'Dense fixture must exercise high triangle IDs');
+    await page.mouse.click(...coords.point);
+    const pixels=await page.evaluate(()=>[window.__peentReadPaintPixel(.78,.78)[0],window.__peentReadPaintPixel(.2,.2)[0]]);
+    assert.ok(pixels[0]>245&&pixels[1]===0,'Projected paint must stay inside the high-ID brush region: '+pixels);
     assert.equal(errors.length,0,errors.join('\n'));
     await page.screenshot({path:path.join(__dirname,'smoke-dense-bake.png')});
-    console.log('Dense WebGL bake passed: 405,000 triangles, no decimation.');
+    console.log('Dense WebGL bake and projected paint passed: 405,000 triangles, no decimation.');
   }catch(e){console.error(e,errors);process.exitCode=1;}
   finally{if(browser)await browser.close();if(server)server.kill();}
 })();

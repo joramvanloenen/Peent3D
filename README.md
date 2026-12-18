@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.9.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.10.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -294,3 +294,12 @@ Press **G** or click the fill bucket, select a region mode in the viewport toolb
 | UV chunk | Connected surface triangles sharing matching UV edges, stopping at UV borders |
 
 Original OBJ polygon IDs survive Auto UV and compact project saves. Mesh and UV regions are prepared once in a background worker on the first connected fill; later fills use cached GPU lookup data. The fill is a single GPU mask pass over the baked triangle IDs rather than a CPU per-pixel flood fill. Existing UVs must not overlap if their surfaces need independently painted textures. Bake mesh maps first. Run `npm run test:fill-ui` after building to exercise actual GPU fill pixels, undo/redo and smart-mask overrides.
+
+
+## v0.10.0 — Screen projection brush
+
+- **Screen projection** is the default when painting, erasing or restoring in the 3D viewport. The circular brush projects along the view rays instead of filtering by the picked face's normal. Paint continuously over visible creases and UV seams; the GPU depth pass rejects hidden surfaces.
+- Select **Surface brush** in the compact projection selector to use the original object-space brush. The UV view retains its existing surface brush, and region fills are unchanged. Screen projection requires renderable WebGL2 float32 textures; unsupported GPUs retain the original surface brush.
+- The screen brush size is its diameter in logical viewport pixels, independent of camera zoom and texture resolution. The cursor matches the footprint; **[ / ]** resize either mode. Presets, pressure, spacing, grain, jitter, flow, grayscale value, color layers, mask corrections and undo/redo continue to work.
+- The visibility buffer holds exact visible triangle IDs and reciprocal-depth planes, and is rebuilt only after camera, viewport size or mesh changes. Screen-space strokes interpolate without CPU raycasts. Only the visible side can be projected; rotate around the model to paint obscured areas. UV overlap and insufficient texture resolution or island padding still limit independent/seamless results.
+- Run `npm run test:projection-ui` after building to exercise GPU pixel readbacks on two steeply folded faces with split UVs and a hidden rear plane, erase/undo, continuous strokes, camera changes and smart-mask restoration.

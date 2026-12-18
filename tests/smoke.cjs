@@ -371,6 +371,7 @@ const path = require('node:path');
     assert.equal(await page.locator('#context-paint').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#paint-target-layer').evaluate(el=>el.classList.contains('selected')),true);
     assert.match(await page.locator('#layer-list .layer.focused-layer .label').innerText(),/#CC5533/);
+    await page.locator('#brush-projection').selectOption('surface');
     await page.locator('#brush-preset').selectOption('hard');
     for(const [id,value] of [['quick-flow','1'],['quick-size','0.25'],['quick-hardness','0.99']]){
       await page.locator('#'+id).fill(value);await page.locator('#'+id).press('Enter');
