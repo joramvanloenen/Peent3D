@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
+import {parseCompactOBJ} from './obj-import.js';
+import {prepareCompactScene} from './compact-geometry.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {addTopologyEdgeData} from './edge.js';
 import {bakeSignedMeanCurvature} from './curvature.js';
@@ -22,7 +23,7 @@ export async function loadMesh(file,onProgress=()=>{}) {
   const ext = file.name.split('.').pop().toLowerCase();
   let root;
   onProgress('Reading and parsing '+file.name+'…');
-  if (ext === 'obj') root = new OBJLoader().parse(await file.text());
+  if (ext === 'obj') return parseCompactOBJ(await file.text(),file.name,onProgress);
   else if (ext === 'glb' || ext === 'gltf') {
     const loader = new GLTFLoader();
     // Only the geometry and material IDs are used by Peent3D. Do not decode
@@ -53,8 +54,8 @@ export async function loadMesh(file,onProgress=()=>{}) {
     const gltf = await new Promise((resolve, reject) => loader.parse(bytes, '', resolve, reject));
     root = gltf.scene;
   } else throw Error('Supported mesh formats are .obj, .glb and embedded .gltf');
-  onProgress('Flattening triangles, normalizing mesh and preparing UVs…');
-  return prepareScene(root, file.name, {deferAnalysis:true});
+  onProgress('Preparing indexed mesh for the viewport…');
+  return prepareCompactScene(root,file.name);
 }
 
 // Low-cost warning for stacked/overlapping UV islands. A geometry map cannot

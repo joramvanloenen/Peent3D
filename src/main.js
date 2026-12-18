@@ -787,7 +787,7 @@ function hitForEvent(e){
  return uvTab?gpu.pickUV(e.clientX,e.clientY):gpu.pick(e.clientX,e.clientY);
 }
 canvas.addEventListener('pointerdown',e=>{
- if(tool==='orbit'||e.button!==0||busy)return;
+ if(tool==='orbit'||e.button!==0||busy||!gpu.maps.position)return;
  const layer=currentLayer(),maskId=paintTarget==='effect'?selectedMaskId:null;
  if(!layer||maskId&&!layer.masks.some(mask=>mask.id===maskId))return;
  const hit=hitForEvent(e);
@@ -838,13 +838,14 @@ canvas.addEventListener('lostpointercapture',stop);
 async function useMesh(file){
   if(busy){status('Finish the current operation before importing another mesh.');return;}
   beginOperation('Importing mesh','Reading '+file.name+'…');
+  const started=performance.now();
   try{
     await paintOpportunity();
     const result=await importMesh(file,message=>reportOperation(message));
     reportOperation('Installing geometry · '+result.triangleCount.toLocaleString()+' triangles',.75);
     await paintOpportunity();
-    gpu.setGeometry(result);
-    $('mesh-info').textContent=result.name+' · '+result.triangleCount.toLocaleString()+' tris · '+result.meshCount+' mesh(es)';
+    gpu.setGeometry(result,{deferPresentation:true});
+    $('mesh-info').textContent=result.name+' · '+result.triangleCount.toLocaleString()+' tris · '+result.geometry.getAttribute('position').count.toLocaleString()+' vertices'+(result.meshCount>1?' · '+result.meshCount+' meshes':'');
     $('map-bake-status').textContent='Not baked · Open Mesh Maps to bake when ready';
     // The newly imported mesh has no baked maps yet; show its geometry.
     uvTab=false;$('channel-view').value='material';toggleView();
@@ -852,9 +853,9 @@ async function useMesh(file){
     await paintOpportunity();
     await gpu.presentGeometry();
     operation.update('Mesh imported',1);
-    status('Mesh imported · Ready to view. Use Mesh Maps → Bake to enable painting and smart masks.');
+    status('Mesh imported · '+((performance.now()-started)/1000).toFixed(2)+'s · Bake mesh maps when ready.');
   }catch(error){console.error(error);status('Import failed: '+error.message);}
-  finally{endOperation();}
+  finally{gpu._deferPresentation=false;endOperation();}
 }
 $('btn-import').onclick=()=>{if(!busy)$('mesh-file').click();};
 $('mesh-file').onchange=e=>{if(e.target.files[0])useMesh(e.target.files[0]);e.target.value='';};
@@ -891,13 +892,19 @@ $('btn-export').onclick=async()=>{
   finally{busy=false;}
 };
 async function projectData(){
-  const p=gpu.model.geometry.getAttribute('position');
-  const n=gpu.model.geometry.getAttribute('normal');
-  const uv=gpu.model.geometry.getAttribute('uv');
+  const model=gpu.model,g=model.geometry;
+  const array=name=>g.getAttribute(name)?Array.from(g.getAttribute(name).array):null;
+  // Version 2 preserves compact vertices, original indices and IDs; version 1
+  // remains readable and is still used for the demo/legacy expanded meshes.
+  const mesh={position:array('position'),normal:array('normal'),uv:array('uv')};
+  if(model.compact){
+    mesh.index=g.index?Array.from(g.index.array):null;
+    mesh.parts=model.parts;
+  }
   return {
-    format:'peent3d',version:1,name:gpu.model.name,resolution:gpu.size,
+    format:'peent3d',version:model.compact?2:1,name:model.name,resolution:gpu.size,
     samples:gpu.sampleCount,distance:gpu.rayDistance,layers,
-    mesh:{position:Array.from(p.array),normal:Array.from(n.array),uv:Array.from(uv.array)},
+    mesh,baked:!!gpu.maps.position,
     paintMasks:await gpu.capturePaintMasks()
   };
 }
@@ -923,7 +930,7 @@ $('project-file').onchange=async e=>{
     const {model:result,project:data}=await importProject(file,message=>reportOperation(message));
     reportOperation('Installing project geometry…',.12);
     await paintOpportunity();
-    gpu.setGeometry(result);
+    gpu.setGeometry(result,{deferPresentation:true});
     layers=data.layers.map(l=>newLayer(l));
     nextMaskId=Math.max(nextMaskId,...layers.flatMap(l=>l.masks.map(m=>Number(m.id.split('-').at(-1))||0)))+1;
     nextId=Math.max(nextId,...layers.map(l=>Number(l.id.split('-').at(-1))||0))+1;
@@ -937,16 +944,24 @@ $('project-file').onchange=async e=>{
     gpu.setResolution(data.resolution);
     gpu.sampleCount=data.samples;
     gpu.rayDistance=data.distance;
-    await gpu.bake((message,fraction)=>reportOperation(message,.15+.80*fraction));
-    $('map-bake-status').textContent='✓ Mesh maps baked at '+gpu.size+'px · '+gpu.sampleCount+' ray samples';
-    reportOperation('Restoring painted masks…',.95);
-    await paintOpportunity();
-    await gpu.restorePaintMasks(data.paintMasks);
-    await gpu.waitForGPU();
+    if(data.version===1||data.baked!==false){
+      await gpu.bake((message,fraction)=>reportOperation(message,.15+.80*fraction));
+      $('map-bake-status').textContent='✓ Mesh maps baked at '+gpu.size+'px · '+gpu.sampleCount+' ray samples';
+      reportOperation('Restoring painted masks…',.95);
+      await paintOpportunity();
+      await gpu.restorePaintMasks(data.paintMasks);
+      await gpu.waitForGPU();
+    }else{
+      $('map-bake-status').textContent='Not baked · Open Mesh Maps to bake when ready';
+      uvTab=false;$('channel-view').value='material';toggleView();
+      reportOperation('Uploading indexed project geometry…',.9);
+      await paintOpportunity();
+      await gpu.presentGeometry();
+    }
     $('mesh-info').textContent=result.name+' · '+result.triangleCount+' tris';
     renderLayers();renderProperties();refreshPreview();status('Project loaded');
   }catch(error){console.error(error);status('Open project failed: '+error.message);}
-  finally{endOperation();}
+  finally{gpu._deferPresentation=false;endOperation();}
 };
 window.addEventListener('keydown',e=>{
   if(busy)return;

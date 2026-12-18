@@ -7,7 +7,7 @@ import {buildEdgeNeighborhood} from '../src/edge.js';
 import {buildRunoffAtlas} from '../src/runoff.js';
 import {buildUVSeamAtlas} from '../src/seams.js';
 import {BAKE_TASKS,ANALYSIS_ATTRIBUTES,packGeometry,packModel,unpackModel,
-  attachAttributes,unpackAtlas,workerLimit,transferBuffers,executeMeshJob} from '../src/mesh-jobs.js';
+  attachAttributes,unpackGeometry,unpackAtlas,workerLimit,transferBuffers,executeMeshJob} from '../src/mesh-jobs.js';
 
 // Exercise the exact browser worker entry/protocol in Node worker threads; this
 // checks that transferred results remain valid and do not detach live meshes.
@@ -37,8 +37,13 @@ test('mesh worker roundtrip retains geometry, bounds, triangle IDs and all UVs',
   assert.equal(result.missingUVs,false);
   assert.equal(result.analysisReady,false);
   assert.ok(result.geometry.boundingSphere.radius>0);
-  assert.deepEqual([...result.geometry.getAttribute('aTriangleId').array],[0,0,0]);
-  assert.equal(stages.length,2);
+  assert.equal(result.geometry.getAttribute('aTriangleId'),undefined);
+  assert.equal(result.compact,true);
+  assert.ok(result.geometry.index);
+  assert.ok(stages.length>=2);
+  const expanded=unpackGeometry(await executeMeshJob('expand',{model:packModel(result)}));
+  assert.deepEqual([...expanded.getAttribute('aTriangleId').array],[0,0,0]);
+  assert.equal(expanded.index,null);
 });
 test('parallel CPU bake tasks produce the same atlas and curvature bytes as serial baking',async()=>{
   const model=createDemoMesh({deferAnalysis:true});

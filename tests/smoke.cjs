@@ -327,7 +327,7 @@ const path = require('node:path');
     await page.waitForFunction(()=>document.getElementById('operation-progress').hidden&&
       /^Mesh imported|^Import failed/.test(document.getElementById('status').textContent),null,{timeout:30000});
     assert.match(await page.locator('#status').innerText(),/^Mesh imported/);
-    assert.match(await page.locator('#mesh-info').innerText(),/smoke-grid.obj/);
+    assert.match(await page.locator('#mesh-info').innerText(),/smoke-grid.obj · 4,608 tris · 2,401 vertices/);
     assert.ok(createdWorkers>=1,'Import must run in a worker');
     assert.ok(await page.evaluate(()=>window.importBusyFrames)>=2,'UI animation loop must run during import');
     assert.equal(await page.locator('#operation-progress').isVisible(),false);

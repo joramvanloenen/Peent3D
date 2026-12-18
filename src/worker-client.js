@@ -1,7 +1,7 @@
 // Inline Vite workers work in the packaged Electron file:// application too,
 // without weakening the application CSP or sharing the live renderer context.
 import MeshWorker from './mesh-worker.js?worker&inline';
-import {BAKE_TASKS,packGeometry,unpackModel,transferBuffers,workerLimit} from './mesh-jobs.js';
+import {BAKE_TASKS,packGeometry,unpackGeometry,unpackModel,transferBuffers,workerLimit} from './mesh-jobs.js';
 
 export function runMeshJob(task,payload,{onProgress=()=>{},signal}={}){
   return new Promise((resolve,reject)=>{
@@ -33,6 +33,14 @@ export async function importMesh(file,onProgress){
 export async function importProject(file,onProgress){
   const data=await runMeshJob('project',{file},{onProgress});
   return {model:unpackModel(data.model),project:data.project};
+}
+export async function expandBakeMesh(model,onProgress){
+  if(!model.compact)return model.geometry;
+  // Copy just the compact source streams into the expansion worker. The
+  // viewport continues using the original indexed buffers.
+  const source={...model,geometry:packGeometry(model.geometry,undefined,true)};
+  const result=await runMeshJob('expand',{model:source},{onProgress});
+  return unpackGeometry(result);
 }
 export async function runBakeAnalysis(model,needed,onProgress=()=>{}){
   const queue=BAKE_TASKS.filter(job=>needed.includes(job.id));

@@ -34,13 +34,16 @@ jobs:
       - name: Publish GitHub release with direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.1-preview
+          tag_name: v0.4.2-preview
           target_commitish: main
-          name: Peent3D v0.4.1 — Responsive mesh import & baking
+          name: Peent3D v0.4.2 — Fast dense mesh import
           prerelease: true
           body: |
-            Peent3D v0.4.1 — responsive mesh import, background geometry analysis and GPU baking.
+            Peent3D v0.4.2 — fast dense mesh imports, compact indexed geometry and responsive background baking.
 
+            - Indexed, typed-array OBJ parser avoids expanding every face during import; GLB and embedded GLTF retain their shared vertices.
+            - Bake-only geometry is prepared lazily in a worker. The viewport redraws on demand, and compact projects preserve indices.
+            - Dense import retains all triangles; existing low-poly mesh-map atlas limits remain and are checked before baking.
             - Mesh and project parsing run in background workers; up to three independent CPU baking jobs process curvature, edges, UV seams, gravity flow and BVH data.
             - Responsive operation status bar with stage progress, independently animated activity and elapsed time.
             - GPU ray maps bake in bounded tiles, reporting completed work using asynchronous WebGL2 fences.
@@ -59,6 +62,6 @@ jobs:
 
             Download a portable EXE or Setup installer below under Assets.
           files: |
-            release/Peent3D Setup 0.4.1.exe
-            release/Peent3D 0.4.1.exe
+            release/Peent3D Setup 0.4.2.exe
+            release/Peent3D 0.4.2.exe
           fail_on_unmatched_files: true

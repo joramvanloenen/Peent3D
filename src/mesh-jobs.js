@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import {gunzipSync,strFromU8} from 'fflate';
 import {loadMesh,prepareScene,prepareBakeGeometry,buildBVH} from './geometry.js';
+import {expandForBake,makeCompactModel} from './compact-geometry.js';
 import {buildEdgeNeighborhood} from './edge.js';
 import {buildRunoffAtlas} from './runoff.js';
 import {buildUVSeamAtlas} from './seams.js';
@@ -21,6 +22,7 @@ export function attachAttributes(geometry,attributes){
 export function packGeometry(geometry,names,copy=false){
   return {
     attributes:packAttributes(geometry,names,copy),
+    index:geometry.index?{array:copy?geometry.index.array.slice():geometry.index.array,itemSize:1}:null,
     box:geometry.boundingBox?[geometry.boundingBox.min.toArray(),geometry.boundingBox.max.toArray()]:null,
     sphere:geometry.boundingSphere?[geometry.boundingSphere.center.toArray(),geometry.boundingSphere.radius]:null
   };
@@ -28,6 +30,7 @@ export function packGeometry(geometry,names,copy=false){
 export function unpackGeometry(data){
   const g=new THREE.BufferGeometry();
   attachAttributes(g,data.attributes);
+  if(data.index)g.setIndex(new THREE.BufferAttribute(data.index.array,1));
   if(data.box)g.boundingBox=new THREE.Box3(new THREE.Vector3(...data.box[0]),new THREE.Vector3(...data.box[1]));
   if(data.sphere)g.boundingSphere=new THREE.Sphere(new THREE.Vector3(...data.sphere[0]),data.sphere[1]);
   return g;
@@ -81,21 +84,67 @@ export async function executeMeshJob(task,payload,onProgress=()=>{}){
   if(task==='import'){
     return packModel(await loadMesh(payload.file,onProgress));
   }
+  if(task==='expand'){
+    onProgress('Expanding bake-only geometry…');
+    return packGeometry(expandForBake(unpackModel(payload.model)));
+  }
   if(task==='project'){
     onProgress('Decoding project data…');
     const bytes=new Uint8Array(await payload.file.arrayBuffer());
     let data;
     try{data=JSON.parse(strFromU8(gunzipSync(bytes)));}
     catch{data=JSON.parse(strFromU8(bytes));}
-    if(data.format!=='peent3d'||data.version!==1)throw Error('Unsupported Peent3D project version');
+    if(data.format!=='peent3d'||![1,2].includes(data.version))throw Error('Unsupported Peent3D project version');
     onProgress('Preparing project mesh…');
-    const g=new THREE.BufferGeometry();
-    for(const key of ['position','normal','uv']){
-      const array=data.mesh?.[key];
-      if(!Array.isArray(array)||array.length>30_000_000)throw Error('Invalid '+key+' mesh data');
-      g.setAttribute(key,new THREE.Float32BufferAttribute(array,key==='uv'?2:3));
+    let model;
+    if(data.version===2){
+      const mesh=data.mesh||{},read=(name,size,required)=> {
+        const a=mesh[name];
+        if(a==null&&!required)return null;
+        if(!Array.isArray(a)||a.length%size||a.length>30_000_000)throw Error('Invalid '+name+' mesh data');
+        return new Float32Array(a);
+      };
+      const positions=read('position',3,true),normals=read('normal',3,false),uvs=read('uv',2,false);
+      const vertices=positions.length/3;
+      if(normals&&normals.length!==positions.length||uvs&&uvs.length!==vertices*2)throw Error('Mismatched compact mesh attributes');
+      let indices=null;
+      if(mesh.index!=null){
+        if(!Array.isArray(mesh.index)||mesh.index.length%3||mesh.index.length>30_000_000)throw Error('Invalid mesh index buffer');
+        indices=new (vertices<=65536?Uint16Array:Uint32Array)(mesh.index.length);
+        for(let i=0;i<indices.length;i++){
+          const v=mesh.index[i];
+          if(!Number.isInteger(v)||v<0||v>=vertices)throw Error('Mesh index is out of range');
+          indices[i]=v;
+        }
+      }
+      const triangles=(indices?.length??vertices)/3;
+      if(!Array.isArray(mesh.parts)||!mesh.parts.length)throw Error('Missing mesh groups');
+      let start=0;
+      for(const part of mesh.parts){
+        if(part.start!==start||!Number.isInteger(part.count)||part.count<=0||
+          !Number.isInteger(part.meshId)||part.meshId<0||typeof part.hasUV!=='boolean'||!Array.isArray(part.groups))
+          throw Error('Invalid mesh group');
+        if(part.hasUV&&!uvs)throw Error('Missing authored UVs');
+        let previous=part.start;
+        for(const group of part.groups){
+          if(!Number.isInteger(group.start)||!Number.isInteger(group.count)||group.start<previous||
+            group.count<=0||group.start+group.count>part.start+part.count||!Number.isFinite(group.materialId))
+            throw Error('Invalid material group');
+          previous=group.start+group.count;
+        }
+        start+=part.count;
+      }
+      if(start!==triangles)throw Error('Incomplete mesh groups');
+      model=makeCompactModel({positions,normals,uvs,indices,parts:mesh.parts,name:data.name});
+    }else{
+      const g=new THREE.BufferGeometry();
+      for(const key of ['position','normal','uv']){
+        const array=data.mesh?.[key];
+        if(!Array.isArray(array)||array.length>30_000_000)throw Error('Invalid '+key+' mesh data');
+        g.setAttribute(key,new THREE.Float32BufferAttribute(array,key==='uv'?2:3));
+      }
+      model=prepareScene(new THREE.Mesh(g,new THREE.MeshStandardMaterial()),data.name,{deferAnalysis:true});
     }
-    const model=prepareScene(new THREE.Mesh(g,new THREE.MeshStandardMaterial()),data.name,{deferAnalysis:true});
     delete data.mesh;
     return {model:packModel(model),project:data};
   }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {runBakeAnalysis} from './worker-client.js';
+import {runBakeAnalysis,expandBakeMesh} from './worker-client.js';
 import {attachAttributes,unpackAtlas} from './mesh-jobs.js';
 import seamStitchFrag from './shaders/seam-stitch.frag.glsl?raw';
 import maskBlendFrag from './shaders/mask-blend.frag.glsl?raw';
@@ -55,6 +55,8 @@ export class PeentGPU {
     this.camera.position.set(2.8,2.2,3.7);
     this.controls=new OrbitControls(this.camera,this.renderer.domElement);
     this.controls.enableDamping=true;
+    this._needsRender=true;this._deferPresentation=false;
+    this.controls.addEventListener('change',()=>{this._needsRender=true;});
     this.controls.minDistance=.7;
     this.controls.maxDistance=22;
     this.controls.target.set(0,0,0);
@@ -97,6 +99,7 @@ export class PeentGPU {
     const w=Math.max(16,this.element.clientWidth),h=Math.max(16,this.element.clientHeight);
     this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
     this.renderer.setSize(w,h,false);
+    this._needsRender=true;
     // Preserve a square UV image regardless of viewport aspect ratio.
     const ratio=w/h;
     this.viewQuad.scale.set(ratio>=1?1/ratio:1,ratio>=1?1:ratio,1);
@@ -105,11 +108,15 @@ export class PeentGPU {
     if(!this._running)return;
     requestAnimationFrame(()=>this._animate());
     // Avoid competing viewport draws/backpressure while submitting bake batches.
-    if(this.baking)return;
-    this._renderView();
+    if(this.baking||this._deferPresentation)return;
+    this.controls.update();
+    // Drawing the same million-triangle mesh 60 times a second is wasted
+    // work and can saturate the GPU queue before the next import or bake.
+    if(this._needsRender)this._renderView();
   }
   _renderView(){
     this.controls.update();
+    this._needsRender=false;
     this.renderer.setRenderTarget(null);
     if(this.view==='uv'){
       const map=this.getPreviewTexture();
@@ -117,9 +124,13 @@ export class PeentGPU {
       this.renderer.render(this.uvViewScene,this.viewCamera);
     } else this.renderer.render(this.scene,this.camera);
   }
-  setGeometry(result){
-    if(this.mesh){this.scene.remove(this.mesh);this.mesh.geometry.dispose();}
+  setGeometry(result,{deferPresentation=false}={}){
+    this._deferPresentation=deferPresentation;
+    const oldGeometries=new Set([this.model?.geometry,this.mesh?.geometry,this.bakeGeometry]);
+    if(this.mesh)this.scene.remove(this.mesh);
     if(this.uvMesh)this.uvScene.remove(this.uvMesh);
+    for(const g of oldGeometries)g?.dispose();
+    this.uvMesh=null;this.bakeGeometry=null;
     this.bvh?.dispose();
     this.features?.dispose();this.runoff?.dispose();this.uvSeams?.dispose();
     // Loading a mesh must not spend seconds building baking-only atlases.
@@ -129,11 +140,7 @@ export class PeentGPU {
     this.uvSeams=null;
     this.bvh=null;
     const geometry=result.geometry;
-    if(!geometry.getAttribute('aTriangleId')){
-      const data=new Float32Array(geometry.getAttribute('position').count);
-      for(let i=0;i<data.length;i++)data[i]=Math.floor(i/3);
-      geometry.setAttribute('aTriangleId',new THREE.BufferAttribute(data,1));
-    }
+
     this.uvBakeMaterial?.dispose();this.uvBakeMaterial=null;
     for(const rt of this.edgeMaps.values())rt.dispose();this.edgeMaps.clear();
     disposeTargets(this.maps);this.maps={};
@@ -155,6 +162,7 @@ export class PeentGPU {
     this.uvPicker=null;
     // Do not display textures belonging to the previous mesh while this one
     // is waiting for its own mesh-map bake.
+    this.previewMaterial.flatShading=!geometry.getAttribute('normal');
     this.previewMaterial.map=null;
     this.previewMaterial.roughnessMap=null;
     this.previewMaterial.metalnessMap=null;
@@ -170,19 +178,25 @@ export class PeentGPU {
     this.mesh=new THREE.Mesh(result.geometry,this.previewMaterial);
     this.mesh.frustumCulled=false;
     this.scene.add(this.mesh);
-    this.uvMesh=new THREE.Mesh(result.geometry,null);
-    this.uvMesh.frustumCulled=false;
-    this.uvScene.add(this.uvMesh);
+    if(!result.compact)this._installBakeGeometry(geometry);
     this.dirtyFrom=0;this.dirtyChannels=new Set(CHANNELS);
     this.dirtySmart.clear();
     this.frame();
+  }
+  _installBakeGeometry(geometry){
+    this.bakeGeometry=geometry;
+    if(this.uvMesh)this.uvScene.remove(this.uvMesh);
+    this.uvMesh=new THREE.Mesh(geometry,null);
+    this.uvMesh.frustumCulled=false;
+    this.uvScene.add(this.uvMesh);
+    this.uvPicker=null;
   }
   frame(){
     if(!this.model)return;
     const sphere=this.model.geometry.boundingSphere;
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).add(new THREE.Vector3(2.4,1.8,3.5).normalize().multiplyScalar(sphere.radius*3.25));
-    this.camera.near=.01;this.camera.far=Math.max(100,sphere.radius*12);this.camera.updateProjectionMatrix();this.controls.update();
+    this.camera.near=.01;this.camera.far=Math.max(100,sphere.radius*12);this.camera.updateProjectionMatrix();this.controls.update();this._needsRender=true;
   }
   _draw(material,destination,geometryScene=null){
     this.renderer.setRenderTarget(destination);
@@ -267,7 +281,7 @@ export class PeentGPU {
     // Force the first geometry upload while the import status is still shown.
     this.baking=true;
     try{this._renderView();await this.waitForGPU();}
-    finally{this.baking=false;}
+    finally{this.baking=false;this._deferPresentation=false;}
   }
   async _bakeRaster(onProgress){
     const bounds=this.model.geometry.boundingBox;
@@ -351,12 +365,21 @@ export class PeentGPU {
     this.baking=true;
     let gpuStarted=false;
     try{
+      // Refuse an impossible feature atlas before allocating large CPU buffers.
+      // Import/preview remains unrestricted by this existing bake-only limit.
+      const limit=Math.floor(Math.min(1024,this.renderer.capabilities.maxTextureSize)*this.renderer.capabilities.maxTextureSize/49);
+      if(this.model.triangleCount>limit)throw Error('Mesh maps exceed the current baker limit ('+limit.toLocaleString()+' triangles on this GPU). The full mesh can still be viewed; reduce the mesh for baking.');
+      if(!this.bakeGeometry){
+        onProgress('Preparing full-resolution bake geometry…',.01);
+        const geometry=await expandBakeMesh(this.model,message=>onProgress(message,.02));
+        this._installBakeGeometry(geometry);
+      }
       const needed=[];
       if(!this.model.analysisReady)needed.push('analysis');
       for(const key of ['features','runoff','uvSeams','bvh'])if(!this[key])needed.push(key);
       // CPU analyses are independent and run in a bounded worker pool. Only
       // complete transferable attributes/atlas buffers cross back to the UI.
-      const results=await runBakeAnalysis(this.model,needed,(message,fraction)=>onProgress(message,.05+.5*fraction));
+      const results=await runBakeAnalysis({...this.model,geometry:this.bakeGeometry},needed,(message,fraction)=>onProgress(message,.05+.5*fraction));
       for(const key of ['features','runoff','uvSeams','bvh']){
         if(!results[key])continue;
         const atlases=key==='bvh'?[results.bvh.nodes,results.bvh.triangles]:[results[key]];
@@ -368,7 +391,7 @@ export class PeentGPU {
       }
       if(results.analysis){
         const {attributes,...stats}=results.analysis;
-        attachAttributes(this.model.geometry,attributes);
+        attachAttributes(this.bakeGeometry,attributes);
         Object.assign(this.model,stats,{analysisReady:true});
       }
       for(const key of ['features','runoff','uvSeams'])if(results[key])this[key]=unpackAtlas(results[key]);
@@ -399,6 +422,10 @@ export class PeentGPU {
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       await this.waitForGPU();
+      // Authored UVs work directly on the indexed mesh. A missing-UV mesh
+      // needs the per-triangle fallback UVs for the textured preview.
+      if(this.model.missingUVs&&this.model.compact)this.mesh.geometry=this.bakeGeometry;
+      this._needsRender=true;
       onProgress('Mesh maps ready',1);
     }catch(error){
       if(gpuStarted){
@@ -411,7 +438,7 @@ export class PeentGPU {
         this._updateMaterial();
       }
       throw error;
-    }finally{this.baking=false;}
+    }finally{this.baking=false;this._deferPresentation=false;this._needsRender=true;}
   }
   _mask(layer){
     if(this.paintMasks.has(layer.id))return this.paintMasks.get(layer.id);
@@ -758,6 +785,7 @@ export class PeentGPU {
     this._draw(mat,this.normalResult);mat.dispose();
   }
   _updateMaterial(){
+    this._needsRender=true;
     const last=this.composites.at(-1);
     const oldFlags=[!!this.previewMaterial.map,!!this.previewMaterial.roughnessMap,
       !!this.previewMaterial.metalnessMap,!!this.previewMaterial.normalMap];
@@ -793,6 +821,7 @@ export class PeentGPU {
     return outputs[this.channel]||null;
   }
   selectView(view,channel){
+    this._needsRender=true;
     this.view=view;
     this.channel=channel;
     this.controls.enabled=view==='3d';
@@ -891,8 +920,8 @@ export class PeentGPU {
     this.markDirty(Math.max(0,this.layers.indexOf(layer)),{smart:true,maskId,effectChanged:false});
   }
   pickUV(clientX,clientY){
-    if(this.view!=='uv'||!this.model)return null;
-    if(!this.uvPicker)this.uvPicker=buildUVPicker(this.model.geometry);
+    if(this.view!=='uv'||!this.bakeGeometry||!this.maps.position)return null;
+    if(!this.uvPicker)this.uvPicker=buildUVPicker(this.bakeGeometry);
     const rect=this.renderer.domElement.getBoundingClientRect();
     const nx=(clientX-rect.left)/rect.width*2-1;
     const ny=1-(clientY-rect.top)/rect.height*2;
