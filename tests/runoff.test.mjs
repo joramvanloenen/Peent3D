@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {prepareScene} from '../src/geometry.js';
+import {readHeader} from '../src/atlas.js';
 import {buildRunoffAtlas} from '../src/runoff.js';
 
 const from=geometry=>buildRunoffAtlas(geometry,{maxParticles:600,maxTraceSteps:80});
 function extract(atlas,triangleCount){
  const view=atlas.texture.image.data,records=[];
  for(let t=0;t<triangleCount;t++){
-   const start=t*atlas.stride;
-   const count=Math.round(view[start*4]);
+   const {start,count}=readHeader(view,t);
    for(let j=0;j<count;j++){
-     const i=(start+1+j*3)*4;
+     const i=(start+j*3)*4;
      const a=new THREE.Vector3(view[i],view[i+1],view[i+2]);
      const b=new THREE.Vector3(view[i+4],view[i+5],view[i+6]);
      records.push({tri:t,a,b,arc:view[i+3],seed:view[i+7],total:view[i+9],angle:view[i+10]});

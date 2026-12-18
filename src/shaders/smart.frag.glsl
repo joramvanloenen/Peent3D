@@ -1,4 +1,6 @@
 precision highp float;
+precision highp int;
+precision highp sampler2D;
 in vec2 vUv;
 uniform sampler2D uPosition;
 uniform sampler2D uNormal;
@@ -10,7 +12,6 @@ uniform sampler2D uSignedMeanCurvature;
 uniform sampler2D uTriangleIndex;
 uniform sampler2D uRunoffSegments;
 uniform int uRunoffWidth;
-uniform int uRunoffStride;
 uniform int uMask;
 uniform int uInvert;
 uniform float uSeed;
@@ -109,14 +110,15 @@ float scratches3(vec3 p,vec3 n){
 float runoffField(vec3 p,vec3 n){
  vec3 encoded=texture(uTriangleIndex,vUv).rgb;
  int tri=int(encoded.r+.5)+256*int(encoded.g+.5)+65536*int(encoded.b+.5);
- int offset=tri*uRunoffStride;
- int count=int(texelFetch(uRunoffSegments,ivec2(offset%uRunoffWidth,offset/uRunoffWidth),0).r+.5);
+ vec4 header=texelFetch(uRunoffSegments,ivec2(tri%uRunoffWidth,tri/uRunoffWidth),0);
+ int count=int(header.r+.5);
+ int offset=int(header.g+.5)+65536*int(header.b+.5);
  float best=0.;
  float vertical=smoothstep(.05,.36,length(vec3(0.,-1.,0.)-n*dot(vec3(0.,-1.,0.),n)));
  float footprint=max(max(length(dFdx(p)),length(dFdy(p)))*.42,.001);
  for(int j=0;j<16;j++){
    if(j>=count)break;
-   int aIndex=offset+1+j*3;
+   int aIndex=offset+j*3;
    vec4 a=texelFetch(uRunoffSegments,ivec2(aIndex%uRunoffWidth,aIndex/uRunoffWidth),0);
    int bIndex=aIndex+1;
    vec4 b=texelFetch(uRunoffSegments,ivec2(bIndex%uRunoffWidth,bIndex/uRunoffWidth),0);

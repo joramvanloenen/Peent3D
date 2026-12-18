@@ -1,11 +1,12 @@
 precision highp float;
+precision highp int;
+precision highp sampler2D;
 in vec2 vUv;
 uniform sampler2D uSource;
 uniform sampler2D uPosition;
 uniform sampler2D uTriangleIndex;
 uniform sampler2D uUVSeams;
 uniform int uAtlasWidth;
-uniform int uAtlasStride;
 uniform float uResolution;
 uniform float uSeamPixels;
 out vec4 frag;
@@ -21,15 +22,15 @@ void main(){
  if(pos.a<.5){frag=source;return;}
  vec3 encoded=texture(uTriangleIndex,vUv).rgb;
  int triangle=int(encoded.r+.5)+256*int(encoded.g+.5)+65536*int(encoded.b+.5);
- int offset=triangle*uAtlasStride;
- vec4 header=entryAt(offset);
+ vec4 header=entryAt(triangle);
+ int offset=int(header.g+.5)+65536*int(header.b+.5);
  int count=int(header.x+.5);
  if(count==0){frag=source;return;}
  float influence=0.;
  float accum=0.;
  for(int k=0;k<3;k++){
   if(k>=count)break;
-  int base=offset+1+k*4;
+  int base=offset+k*4;
   vec4 a=entryAt(base),b=entryAt(base+1);
   vec4 side=entryAt(base+2),inside=entryAt(base+3);
   vec3 edge=b.xyz-a.xyz;

@@ -1,3 +1,4 @@
+import {desktop} from './desktop.js';
 import {createScrub,icon,initializeWorkspace} from './ui-components.js';
 import {html,render,nothing} from 'lit';
 import {repeat} from 'lit/directives/repeat.js';
@@ -959,8 +960,8 @@ viewport.addEventListener('drop',e=>{
   const file=e.dataTransfer.files[0];if(file)useMesh(file);
 });
 async function writeFile(name,bytes){
-  if(window.peentDesktop){
-    const result=await window.peentDesktop.saveFile(name,bytes);
+  if(desktop){
+    const result=await desktop.saveFile(name,bytes);
     if(result.error)throw Error(result.error);
     if(result.canceled)return false;
   }else{

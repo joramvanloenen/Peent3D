@@ -1,4 +1,5 @@
 precision highp float;
+precision highp int;
 in vec3 position;
 in vec3 normal;
 in vec2 uv;
@@ -26,7 +27,7 @@ void main(){
  vCurvature=aCurvature;
  vSignedMeanCurvature=aSignedMeanCurvature;
  vId=int(aId+.5);
- vTriangleId=int(aTriangleId+.5);
+ vTriangleId=int(round(aTriangleId));
  vEdgeAngles=aEdgeAngles;
  vAltitude=aEdgeAltitude;
  vBarycentric=aBarycentric;

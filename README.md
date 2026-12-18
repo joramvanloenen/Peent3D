@@ -1,6 +1,6 @@
 # Peent3D
 
-**Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **low-poly meshes**. It runs as an Electron desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
+**Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
 > **Status: v0.6.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
@@ -28,7 +28,7 @@
 - The 3D viewport redraws on camera, size, material or preview changes rather than constantly submitting a static dense mesh. The import status reports elapsed seconds, triangle and vertex counts.
 - Compact meshes are saved in .peent version 2 (version 1 files still open). An unbaked project reopens without forcing a bake.
 - Synthetic 2-million-triangle OBJ with UVs/normals: local parser/preparation benchmark 4.69 s → 1.37 s, viewport buffers 312 MB → 56 MB. Actual times depend on file structure, hardware, and disk speed. No mesh decimation was used.
-- **Dense viewing is separate from mesh-map baking.** The current baker still uses fixed-width, per-triangle feature atlases intended for low-poly assets. A mesh exceeding the GPU's atlas limit can be imported and viewed, but baking is rejected early with an explanation instead of allocating an impossible atlas.
+- **Dense viewing and baking:** import remains indexed; baking expands the complete original triangle geometry in a worker. Device-sized sparse atlases and compact BVH storage remove the former fixed per-triangle atlas limit. Practical mesh size depends on available RAM, VRAM and texture dimensions.
 
 ## What's new in v0.4.1 — Responsive importing and baking
 
@@ -50,8 +50,8 @@
 
 ## What is implemented
 
-- Desktop project built for Windows x64 (Electron).
-- **Material browser and saved material library**: access via **Materials** in the top bar. Search built-in material starters and your own saved reusable materials, with sphere preview thumbnails and layer/mask details. **Save selected layer** or **Save entire stack** (including all procedural mask settings, PBR values and embedded image fills). **Use material** replaces the active material stack; **Add material layers** appends. Custom materials persist in Electron's application-data directory across restarts and portable EXE updates; browser builds fall back to localStorage. Mesh-specific paint strokes remain in project files.
+- Desktop project built for Windows x64 (Tauri 2 / WebView2).
+- **Material browser and saved material library**: access via **Materials** in the top bar. Search built-in material starters and your own saved reusable materials, with sphere preview thumbnails and layer/mask details. **Save selected layer** or **Save entire stack** (including all procedural mask settings, PBR values and embedded image fills). **Use material** replaces the active material stack; **Add material layers** appends. Custom materials persist in Tauri's application-data directory across restarts and portable EXE updates; browser builds fall back to localStorage. Mesh-specific paint strokes remain in project files.
 - **Default cube and 2048 px**: opens a clean cube with a non-overlapping 3×2 UV atlas, with full-resolution mesh maps baked at 2048 px by default (Windows GUI smoke test uses 256 px for speed). Existing project files keep their stored resolution.
 - **Mesh map bake dialog**: click **Mesh maps** in the top bar to view/edit resolution, ray samples, ray distance and rebake; the inspector now focuses on materials and mask layers. The default cube and projects are baked on load; imported meshes can be baked explicitly. Mesh maps remain reusable through all material changes without further rebaking.
 - Import OBJ, GLB and embedded-resource GLTF. Multiple meshes are merged into one editable texture set.
@@ -120,7 +120,7 @@ For quick browser testing:
 npm run web
 \`\`\`
 
-The browser build can download ZIP/project files. The Electron build opens a native Save dialog.
+The browser build can download ZIP/project files. The Tauri build opens a native Save dialog.
 
 ## Quick start
 
@@ -154,7 +154,7 @@ src/shaders/brush.frag.glsl     Seam-aware 3D-position mask painting
 src/shaders/normal.frag.glsl    Height-to-tangent-normal approximation
 src/shaders/copy.frag.glsl      Linear-to-sRGB export / channel conversion
 src/main.js                     UI, layer editing, import, save/load, ZIP export
-electron/                       Sandboxed Electron shell / Save dialog IPC
+src-tauri/                      Native Tauri shell / scoped save dialogs
 \`\`\`
 
 The model is converted to an **object-space, centered/scaled preview mesh** for consistent local ray distances. Its UV geometry is rasterized into floating-point position/normal buffers. A CPU-built BVH is uploaded as packed floating-point textures; GPU ray shaders traverse it. Layers are composed into render targets and changed layers invalidate downstream caches. Brush stamps are evaluated against the 3D position buffer, not just planar UV distance.
@@ -196,7 +196,7 @@ The model is converted to an **object-space, centered/scaled preview mesh** for 
 ## Technical references
 
 - [Three.js WebGLRenderTarget](https://threejs.org/docs/pages/WebGLRenderTarget.html)
-- [Electron security](https://www.electronjs.org/docs/latest/tutorial/security)
+- [Tauri security](https://v2.tauri.app/security/)
 - [Substance 3D Bakers documentation](https://experienceleague.adobe.com/en/docs/substance-3d/bakers/home)
 - [MikkTSpace](https://github.com/mmikk/MikkTSpace)
 - [Ben Golus: Triplanar normal mapping](https://bgolus.medium.com/normal-mapping-for-a-triplanar-shader-10bf39dca05a)
@@ -234,7 +234,7 @@ The pass is on by default. Within the material's Smart mask stack inspector, **F
 
 ## Reusable materials and mesh-map setup
 
-The new **Materials** button opens a searchable gallery with built-in starters and saved recipes. Save a single edited material layer or an entire multi-layer material stack. Both options retain PBR parameters, individual smart-mask settings, blending, order and embedded image fills. Applied materials create **new editable layer and mask IDs**, so adjusting a reused material never alters the saved recipe. The Electron version stores these recipes atomically in its persistent app-data folder, independent of the executable's location; no login or cloud sync is required. Use **Delete saved material** to remove a custom entry. Paint-mask strokes are UV/mesh dependent and are intentionally kept only in project files.
+The new **Materials** button opens a searchable gallery with built-in starters and saved recipes. Save a single edited material layer or an entire multi-layer material stack. Both options retain PBR parameters, individual smart-mask settings, blending, order and embedded image fills. Applied materials create **new editable layer and mask IDs**, so adjusting a reused material never alters the saved recipe. The Tauri version stores these recipes atomically in its persistent app-data folder, independent of the executable's location; no login or cloud sync is required. Use **Delete saved material** to remove a custom entry. Paint-mask strokes are UV/mesh dependent and are intentionally kept only in project files.
 
 New documents open on an **unwrapped cube**, and the texture resolution defaults to **2048 × 2048**. The ray and resolution controls live in the **Mesh maps** popup, accessible from the top toolbar. Initial mesh import and project load still perform the necessary bake once. Click **Rebake mesh maps** only when you change geometric bake settings; switching, saving, or loading material recipes does not rebake. Opening old projects still respects their previously saved resolution and mesh geometry.
 
@@ -249,3 +249,11 @@ Some imported meshes have very narrow UV triangles or split UV islands, so a tra
 Select a material and expand it in **Layers & Masks**. Click **Paint mask** to paint the visibility of the entire material, or select an individual smart-mask generator and switch to **Paint** to paint corrections only into that generator. Choose B/paint (white), E/erase (black), or R/Restore Generated. The underlying procedural generator remains live: sliders, angle thresholds, blend modes and baked geometry maps are independent of brush strokes. **Clear corrections** discards your painting and returns to the pure procedural mask; **Mask black** and **Mask white** override it with a solid painted mask. **Undo brush** / **Redo** or Ctrl+Z/Ctrl+Shift+Z step through recent strokes.
 
 Brush sliders affect stamping and interpolation without forcing geometry-map rebakes. UV painting uses a triangle spatial grid; multi-dab brush passes reuse shader materials and 8-bit paint render targets, and all four PBR channels share the cached per-layer smart mask. Effects still recomposite on paint changes but baked AO, signed curvature, edge-distance, and runoff fields remain cached.
+
+## v0.7.0 — Tauri and dense meshes
+
+- Windows desktop uses Tauri 2 and the system WebView2 runtime; no bundled Electron/Chromium distribution. Download the NSIS installer if WebView2 is absent. The standalone EXE needs the installed runtime.
+- Build requirements: Node.js 24, stable Rust, Windows MSVC build tools, WebView2 and the prerequisites in the [Tauri installation guide](https://v2.tauri.app/start/prerequisites/). Run `npm ci`, `npm run dev`, or `npm run dist:win`. The latter produces the executable and NSIS installer under `src-tauri/target/release/`.
+- Bake the full geometry without a fixed 342,392-triangle cap. Sparse, device-sized atlases store only populated data, shared feature segments, and compact ray-tracing BVH nodes. Real VRAM/RAM and data texture size still limit the maximum practical mesh. High-density meshes can take longer and benefit from lower map resolution/ray sample count for preview bakes; this does not change the mesh.
+- Material recipes from the Electron app-data directory are copied on first use when no Tauri material library exists. Projects are unchanged.
+- `npm test` includes dense mesh regressions; `npm run build && npx playwright-core install chromium && npm run test:ui` exercises the browser renderer. Windows CI compiles and packages the native shell.

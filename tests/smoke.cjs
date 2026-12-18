@@ -1,21 +1,25 @@
-const { _electron: electron } = require('playwright-core');
+const { chromium } = require('playwright-core');
+const {spawn}=require('node:child_process');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
 (async () => {
-  let app, page;
+  let app, page, server;
   const errors = [];
   try {
-    app = await electron.launch({
-      args:['.'],
-      env:{...process.env, PEENT_TEST:'1'},
-      timeout:60000
-    });
-    page = await app.firstWindow({timeout:60000});
+    server=spawn(process.execPath,[path.join(__dirname,'../node_modules/vite/bin/vite.js'),'preview','--host','127.0.0.1','--port','4173','--strictPort'],{stdio:'ignore'});
+    for(let i=0;i<100;i++){
+      try{if((await fetch('http://127.0.0.1:4173')).ok)break;}catch{}
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    app=await chromium.launch({executablePath:process.env.PEENT_CHROMIUM||undefined,
+      headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'],timeout:60000});
+    page=await app.newPage({viewport:{width:1550,height:960}});
     page.on('pageerror', e=>errors.push('pageerror: '+e.message));
     page.on('console', msg=>{
       if(msg.type()==='error')errors.push('console: '+msg.text());
     });
+    await page.goto('http://127.0.0.1:4173/?smoke=1');
     await page.locator('#gpu-info').waitFor({state:'visible',timeout:45000});
     const gpuInfo=await page.locator('#gpu-info').innerText();
     assert.match(gpuInfo,/GPU/);
@@ -420,5 +424,6 @@ const path = require('node:path');
     process.exitCode=1;
   } finally {
     if(app)await app.close().catch(()=>{});
+    if(server)server.kill();
   }
 })();

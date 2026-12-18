@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Peent3D",
+  "version": "0.7.0",
+  "identifier": "com.peent3d.editor",
+  "build": {
+    "beforeDevCommand": "npm run web",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Peent3D",
+      "width": 1550,
+      "height": 960,
+      "minWidth": 1100,
+      "minHeight": 700,
+      "center": true,
+      "dragDropEnabled": false,
+      "backgroundColor": "#11151c"
+    }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost data:; worker-src 'self' blob:; object-src 'none'; frame-src 'none';"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "windows": {"webviewInstallMode": {"type": "downloadBootstrapper", "silent": true}}
+  }
+}

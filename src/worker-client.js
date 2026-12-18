@@ -1,4 +1,4 @@
-// Inline Vite workers work in the packaged Electron file:// application too,
+// Inline Vite workers work in the packaged Tauri application too,
 // without weakening the application CSP or sharing the live renderer context.
 import MeshWorker from './mesh-worker.js?worker&inline';
 import {BAKE_TASKS,packGeometry,unpackGeometry,unpackModel,transferBuffers,workerLimit} from './mesh-jobs.js';
@@ -42,7 +42,7 @@ export async function expandBakeMesh(model,onProgress){
   const result=await runMeshJob('expand',{model:source},{onProgress});
   return unpackGeometry(result);
 }
-export async function runBakeAnalysis(model,needed,onProgress=()=>{}){
+export async function runBakeAnalysis(model,needed,onProgress=()=>{},{maxTextureSize=16384}={}){
   const queue=BAKE_TASKS.filter(job=>needed.includes(job.id));
   const total=queue.length;
   if(!total)return {};
@@ -58,7 +58,7 @@ export async function runBakeAnalysis(model,needed,onProgress=()=>{}){
         // Only copy attributes needed by this job, one job at a time; the
         // live geometry is never transferred/detached from the viewport.
         const geometry=packGeometry(model.geometry,job.attributes,true);
-        results[job.id]=await runMeshJob(job.id,{geometry,missingUVs:model.missingUVs},{signal:controller.signal});
+        results[job.id]=await runMeshJob(job.id,{geometry,missingUVs:model.missingUVs,maxTextureSize},{signal:controller.signal});
         done++;
       }catch(error){
         if(!firstError)firstError=error;

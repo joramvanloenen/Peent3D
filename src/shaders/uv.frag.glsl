@@ -1,4 +1,6 @@
 precision highp float;
+precision highp int;
+precision highp sampler2D;
 in vec3 vPosition;
 in vec3 vNormal;
 in float vCurvature;
@@ -13,7 +15,7 @@ uniform vec3 uMin;
 uniform vec3 uSize;
 uniform sampler2D uFeatureSegments;
 uniform int uFeatureWidth;
-uniform int uFeatureStride;
+uniform int uFeatureSegmentStart;
 uniform float uAngleThreshold;
 out vec4 frag;
 vec3 idColor(int id){
@@ -41,12 +43,16 @@ void main(){
    // Exact Euclidean distance in 3D to actual *finite feature segments*.
    // Unlike per-triangle barycentrics, this is continuous across UV seams,
    // between coplanar triangles, and around corners.
-   int start=vTriangleId*uFeatureStride;
-   int count=int(texelFetch(uFeatureSegments,ivec2(start%uFeatureWidth,start/uFeatureWidth),0).r+.5);
+   int triangle=vTriangleId;
+   vec4 header=texelFetch(uFeatureSegments,ivec2(triangle%uFeatureWidth,triangle/uFeatureWidth),0);
+   int count=int(header.r+.5);
+   int start=int(header.g+.5)+65536*int(header.b+.5);
    float convex=32.,concave=32.,convexAngle=0.,concaveAngle=0.;
    for(int i=0;i<24;i++){
      if(i>=count)break;
-     int ia=start+1+i*2;
+     int groupIndex=start+i/4;
+     vec4 ids=texelFetch(uFeatureSegments,ivec2(groupIndex%uFeatureWidth,groupIndex/uFeatureWidth),0);
+     int ia=uFeatureSegmentStart+int(round(ids[i%4]))*2;
      vec4 a=texelFetch(uFeatureSegments,ivec2(ia%uFeatureWidth,ia/uFeatureWidth),0);
      int ib=ia+1;
      vec3 b=texelFetch(uFeatureSegments,ivec2(ib%uFeatureWidth,ib/uFeatureWidth),0).xyz;

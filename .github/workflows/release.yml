@@ -10,68 +10,57 @@ permissions:
 jobs:
   preview:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-      - name: Check source
-        run: npm run check
-      - name: Test geometry
-        run: npm test
-      - name: Build renderer
-        run: npm run build
-      - name: Validate GPU shaders, smart masks and numeric controls
-        run: node tests/smoke.cjs
-        timeout-minutes: 6
-      - name: Package Windows installer and portable EXE
-        run: npx electron-builder --win nsis portable --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      - name: Publish GitHub release with direct downloadable EXEs
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright-core install chromium
+      - name: Validate GPU shaders and painting workflow
+        run: npm run test:ui
+        timeout-minutes: 10
+      - name: Bake 405,000 triangles at full mesh resolution
+        run: npm run test:dense-ui
+        timeout-minutes: 12
+      - name: Verify native library code
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Package Tauri Windows installer and standalone EXE
+        run: npm run dist:win
+      - name: Stage and launch native app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release
+          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.7.0_x64-portable.exe
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe release/
+          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.7.0_x64-portable.exe) -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw "Tauri app exited early: $($app.ExitCode)" }
+          Stop-Process -Id $app.Id -Force
+          Get-ChildItem release | Select-Object Name, Length
+      - name: Publish direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.0-preview
+          tag_name: v0.7.0-preview
           target_commitish: main
-          name: Peent3D v0.6.0 — Modern component workspace
+          name: Peent3D v0.7.0 — Tauri and dense mesh baking
           prerelease: true
           body: |
-            Peent3D v0.6.0 — a redesigned, component-based desktop painting workspace.
-
-            - Web Awesome 3.16 standard buttons, tooltips, collapsible advanced settings and keyboard-resizable split panels; Lit reusable scrub fields and keyed layer rows.
-            - Refined compact desktop controls, restrained color palette, Lucide line icons and consistent offline component styling.
-            - Independently resizable Layers and Properties docks; sizes are remembered. Drag layers to reorder, or use the up/down actions.
-            - A single layer tree and contextual Material, Generators and Paint properties; blend/opacity controls edit the selected layer without crowding every row.
-            - Integrated range and exact-value scrubbing, keyboard interaction, reset controls, retained layer DOM and cached mask thumbnails.
-            - Cherry-picked UI modules and existing independent worker/GPU render paths; no full-UI rerender during brush strokes.
-            - HSV color wheel, saturation/value pad, hex values, recent colors, system picker and an unlit model/UV base-color eyedropper.
-            - Quick brush presets, size, hardness, flow, grayscale mask value and stroke history above the viewport. One-click Paint color creates an editable material layer with a black mask.
-            - Alt-drag for temporary orbit, [ / ] to resize, X to swap brush and eraser, I to sample, C for color, N for a new paint layer; Alt-click masks to isolate their preview and use the approximate brush-size cursor in 3D.
-            - Coalesce high-rate pointer events into frame-paced picking and retain interpolated GPU brush dabs.
-            - Indexed, typed-array OBJ parser avoids expanding every face during import; GLB and embedded GLTF retain their shared vertices.
-            - Bake-only geometry is prepared lazily in a worker. The viewport redraws on demand, and compact projects preserve indices.
-            - Dense import retains all triangles; existing low-poly mesh-map atlas limits remain and are checked before baking.
-            - Mesh and project parsing run in background workers; up to three independent CPU baking jobs process curvature, edges, UV seams, gravity flow and BVH data.
-            - Responsive operation status bar with stage progress, independently animated activity and elapsed time.
-            - GPU ray maps bake in bounded tiles, reporting completed work using asynchronous WebGL2 fences.
-            - Reworked hierarchical Layers & Masks inspector with expandable painted masks and independent smart-mask generator rows.
-            - GPU layer blending: Normal, Multiply, Screen, Overlay, Add, Subtract, Darken and Lighten. Individual generator masks add Screen, Overlay, Difference, Darken and Lighten to existing combine options.
-            - **Non-destructive painting on individual smart masks**: white reveals, black conceals; Restore Generated removes only manual paint corrections.
-            - Six brush presets: Soft round, Hard round, Chipped/chalk, Spattered dirt, Linear scratch and Fine detail; adjustable radius, hardness, flow/strength, spacing, grain and jitter, plus graphics-tablet pen pressure.
-            - Paint directly in 3D or on UV islands. Spatially indexed UV picking and interpolated stroke points, up to 16 dabs per GPU pass.
-            - Reusable byte-format GPU paint targets, cached procedural maps/shaders, dirty-map partial recomposition, and brush stroke undo/redo (Ctrl+Z, Ctrl+Shift+Z).
-            - Duplicate complete material layers, including their painted layer masks, generator masks and painted corrections.
-            - Painted smart-mask overrides are persisted in editable .peent projects; existing projects still open.
-            - Existing mesh-map baking, AO/curvature/cavity/edge wear/leak/dust/rust generators and material/mask preset browsers remain available.
-            - Mask-stack blend modes and non-destructive duplicate layers have dedicated regression tests.
-            - Source, geometry, paint-workflow and Windows Electron/WebGL2 GUI tests run before release.
-            - Windows 10/11 and WebGL2-capable graphics hardware are required. The preview is not code-signed and may trigger SmartScreen.
-
-            Download a portable EXE or Setup installer below under Assets.
-          files: |
-            release/Peent3D Setup 0.6.0.exe
-            release/Peent3D 0.6.0.exe
+            - Native Tauri 2 desktop shell using the installed Windows WebView2 runtime instead of a bundled Electron runtime.
+            - Removed the old fixed 342,392-triangle baker restriction. The original, full-resolution geometry is used without decimation.
+            - GPU-sized sparse feature, runoff and UV-seam atlases; shared feature segments; typed-array BVH with nearest-first ray tracing.
+            - Dense-mesh workers remain memory-conscious; GPU ray tracing uses smaller fenced tiles for dense meshes.
+            - Existing projects, material workflows and painting shortcuts remain supported. Legacy saved material recipes are copied to the Tauri app-data folder when first loaded.
+            - Actual available GPU/RAM capacity, texture dimensions, mesh complexity and texture resolution still determine practical baking limits.
+            - Windows 10/11 x64 with WebView2. Use Setup if WebView2 is not already installed. Standalone EXE requires an installed runtime. Unsigned preview may trigger SmartScreen.
+          files: release/*.exe
           fail_on_unmatched_files: true

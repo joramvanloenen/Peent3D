@@ -28,7 +28,7 @@ test('only matching physical edges with disconnected UVs become seam pairs',()=>
  assert.equal(atlas.links[0].sourceTriangle,0);
  assert.equal(atlas.links[1].sourceTriangle,1);
  assert.equal(atlas.texture.image.data[0],1,'First triangle has one seam');
- assert.equal(atlas.texture.image.data[13*4],1,'Second triangle has one seam');
+ assert.equal(atlas.texture.image.data[4],1,'Second triangle has one seam');
  atlas.dispose();
 });
 test('continuous UV triangle boundaries do not create a seam correction band',()=>{
@@ -78,8 +78,7 @@ test('open mesh edges are not considered UV island seams',()=>{
 });
 test('GPU seam data is packed in three-or-fewer links per triangle',()=>{
  const atlas=buildUVSeamAtlas(square());
- assert.equal(atlas.stride,13);
- assert.ok(atlas.texture.image.data.length>=2*atlas.stride*4);
+ assert.ok(atlas.texture.image.data.length>=2*4);
  for(const link of atlas.links){
    assert.ok(Number.isFinite(link.targetUVAltitude)&&link.targetUVAltitude>0);
    assert.ok(link.targetWorldAltitude>0);

@@ -1,3 +1,4 @@
+import {desktop} from './desktop.js';
 import {
  MATERIAL_LIBRARY_KEY,MATERIAL_CATEGORIES,createMaterialRecipe,instantiateMaterialRecipe,
  parseMaterialLibrary,encodeMaterialLibrary,starterMaterialRecipes
@@ -93,8 +94,8 @@ export function createMaterialBrowser({starterLayers,getLayers,getSelectedLayer,
  async function load(){
    try{
      let raw;
-     if(window.peentDesktop?.readMaterialLibrary){
-       const response=await window.peentDesktop.readMaterialLibrary();
+     if(desktop?.readMaterialLibrary){
+       const response=await desktop.readMaterialLibrary();
        if(response.error)throw Error(response.error);
        raw=response.raw;
      }else raw=window.localStorage.getItem(MATERIAL_LIBRARY_KEY);
@@ -108,8 +109,8 @@ export function createMaterialBrowser({starterLayers,getLayers,getSelectedLayer,
    saveSelected.disabled=true;saveStack.disabled=true;
    try{
      const raw=encodeMaterialLibrary(updated);
-     if(window.peentDesktop?.writeMaterialLibrary){
-       const response=await window.peentDesktop.writeMaterialLibrary(raw);
+     if(desktop?.writeMaterialLibrary){
+       const response=await desktop.writeMaterialLibrary(raw);
        if(response.error)throw Error(response.error);
      }else window.localStorage.setItem(MATERIAL_LIBRARY_KEY,raw);
      stored=updated;

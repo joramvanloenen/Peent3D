@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {floatAtlas,writeHeader} from './atlas.js';
 
 // A geometric UV seam is two triangle sides that share the same 3D edge on
 // the SAME mesh, but differ in UV coordinates. A hard normal / UV island split
@@ -20,7 +21,7 @@ export function mapAcrossUVSeam(seam,point,worldDistance=0,minInset=0){
    Math.max(worldDistance/Math.max(seam.targetWorldAltitude,1e-8)*seam.targetUVAltitude,minInset));
  return uv.addScaledVector(seam.targetInward,inset);
 }
-export function buildUVSeamAtlas(geometry,{weldPrecision=1e5}={}){
+export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=16384}={}){
  const p=geometry.getAttribute('position'),uv=geometry.getAttribute('uv');
  const mesh=geometry.getAttribute('aMeshId');
  if(!p||!uv||p.count%3)throw Error('UV seam fix requires nonindexed triangle geometry and UVs.');
@@ -85,27 +86,24 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5}={}){
  }
  // One RGBA header and 4 texels per triangle boundary edge. A source
  // triangle has at most 3 physically connected UV seams.
- const stride=13;
- const texels=triangleCount*stride;
- const width=Math.min(2048,Math.max(1,Math.ceil(Math.sqrt(texels))));
- const height=Math.ceil(texels/width);
- const packed=new Float32Array(width*height*4);
+ edgePairs.clear();
+ let texels=triangleCount;
+ for(const face of faces)texels+=Math.min(3,face.seams.length)*4;
+ const atlas=floatAtlas(texels,maxTextureSize),packed=atlas.texture.image.data;
  const vec=(offset,a,b,c,d)=>packed.set([a,b,c,d],offset*4);
+ let cursor=triangleCount;
  for(let t=0;t<triangleCount;t++){
-   const face=faces[t],start=t*stride,count=Math.min(3,face.seams.length);
-   vec(start,count,face.surfaceScale,0,0);
+   const face=faces[t],count=Math.min(3,face.seams.length);
+   writeHeader(packed,t,count,cursor);
    for(let k=0;k<count;k++){
-     const s=face.seams[k],base=start+1+k*4;
+     const s=face.seams[k],base=cursor+k*4;
      vec(base,s.worldA.x,s.worldA.y,s.worldA.z,face.surfaceScale);
      vec(base+1,s.worldB.x,s.worldB.y,s.worldB.z,s.targetWorldAltitude);
      vec(base+2,s.targetA.x,s.targetA.y,s.targetB.x,s.targetB.y);
      vec(base+3,s.targetInward.x,s.targetInward.y,s.targetUVAltitude,0);
    }
+   cursor+=count*4;
  }
- const texture=new THREE.DataTexture(packed,width,height,THREE.RGBAFormat,THREE.FloatType);
- texture.minFilter=THREE.NearestFilter;texture.magFilter=THREE.NearestFilter;
- texture.generateMipmaps=false;texture.needsUpdate=true;
- return {texture,width,height,stride,stats:{pairedEdges:seams,directionalLinks:links.length,
-     nonManifold,degenerate,triangleCount},links,
-   dispose(){this.texture.dispose();}};
+ return {...atlas,stats:{pairedEdges:seams,directionalLinks:links.length,
+     nonManifold,degenerate,triangleCount},links};
 }

@@ -157,19 +157,19 @@ export async function executeMeshJob(task,payload,onProgress=()=>{}){
         signedCurvatureStats:result.signedCurvatureStats};
     }
     case 'features': {
-      const atlas=buildEdgeNeighborhood(geometry);
-      return packAtlas(atlas,{stride:atlas.stride,overflow:atlas.overflow,maxFound:atlas.maxFound});
+      const atlas=buildEdgeNeighborhood(geometry,{maxTextureSize:payload.maxTextureSize});
+      return packAtlas(atlas,{segmentStart:atlas.segmentStart,overflow:atlas.overflow,maxFound:atlas.maxFound});
     }
     case 'runoff': {
-      const atlas=buildRunoffAtlas(geometry);
-      return packAtlas(atlas,{stride:atlas.stride,stats:atlas.stats});
+      const atlas=buildRunoffAtlas(geometry,{maxTextureSize:payload.maxTextureSize});
+      return packAtlas(atlas,{stats:atlas.stats});
     }
     case 'uvSeams': {
-      const atlas=buildUVSeamAtlas(geometry);
-      return packAtlas(atlas,{stride:atlas.stride,stats:atlas.stats});
+      const atlas=buildUVSeamAtlas(geometry,{maxTextureSize:payload.maxTextureSize});
+      return packAtlas(atlas,{stats:atlas.stats});
     }
     case 'bvh': {
-      const bvh=buildBVH(geometry);
+      const bvh=buildBVH(geometry,{maxTextureSize:payload.maxTextureSize});
       return {nodes:packAtlas(bvh.nodes),triangles:packAtlas(bvh.triangles),
         nodeCount:bvh.nodeCount,triangleCount:bvh.triangleCount};
     }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {floatAtlas,writeHeader} from './atlas.js';
 
 // Geometry-seeded surface runoff. "Particles" start ONLY at exposed upper
 // edges / overhanging ledges, then follow projected gravity across welded
@@ -42,7 +43,7 @@ function flowDirection(face,drift=0){
 }
 
 export function buildRunoffAtlas(geometry,{
-  maxParticles=1800,maxTraceSteps=70,maxTraceDistance=3.6,candidates=RUNOFF_CANDIDATES
+  maxParticles=1800,maxTraceSteps=70,maxTraceDistance=3.6,candidates=RUNOFF_CANDIDATES,maxTextureSize=16384
 }={}){
   const p=geometry.getAttribute('position'),id=geometry.getAttribute('aMeshId');
   if(!p||p.count%3)throw Error('Runoff requires nonindexed triangles');
@@ -95,7 +96,8 @@ export function buildRunoffAtlas(geometry,{
   }
   sources.sort((a,b)=>a.tri-b.tri||a.edge-b.edge);
   const stats={sources:sources.length,particles:0,segments:0,overflowTriangles:0};
-  const entries=faces.map(()=>[]);
+  edges.clear();
+  const entries=new Map();
   // Quasi-uniform emitters distribute along source edges. Density controls
   // selection in the shader; it never creates a new spawn position on a wall.
   let particleID=0;
@@ -142,37 +144,30 @@ export function buildRunoffAtlas(geometry,{
       const total=arc;
       for(const seg of segments){
         seg.total=total;
-        entries[seg.tri].push(seg);
+        if(!entries.has(seg.tri))entries.set(seg.tri,[]);
+        entries.get(seg.tri).push(seg);
       }
       stats.particles++;
       stats.segments+=segments.length;
     }
     if(stats.particles>=maxParticles)break;
   }
-  const stride=1+candidates*3;
-  const texels=triangleCount*stride;
-  const width=Math.min(2048,Math.max(1,Math.ceil(Math.sqrt(texels))));
-  const height=Math.ceil(texels/width);
-  const data=new Float32Array(width*height*4);
-  for(let t=0;t<triangleCount;t++){
-    const paths=entries[t];
-    // Prefer longer visible trails and deterministic sparse source selection
-    // when dense mesh geometry exceeds the per-texel candidate budget.
+  let texels=triangleCount;
+  for(const paths of entries.values())texels+=Math.min(candidates,paths.length)*3;
+  const atlas=floatAtlas(texels,maxTextureSize),data=atlas.texture.image.data;
+  let cursor=triangleCount;
+  for(const [t,paths] of entries){
     paths.sort((a,b)=>b.total-a.total||a.seed-b.seed);
     const count=Math.min(candidates,paths.length);
     if(paths.length>candidates)stats.overflowTriangles++;
-    const off=t*stride;
-    data[off*4]=count;
+    writeHeader(data,t,count,cursor);
     for(let j=0;j<count;j++){
-      const seg=paths[j],ix=(off+1+j*3)*4;
+      const seg=paths[j],ix=(cursor+j*3)*4;
       data.set([seg.a.x,seg.a.y,seg.a.z,seg.arc],ix);
       data.set([seg.b.x,seg.b.y,seg.b.z,seg.seed],ix+4);
       data.set([seg.rand,seg.total,seg.angle,0],ix+8);
     }
+    cursor+=count*3;
   }
-  const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType);
-  texture.minFilter=THREE.NearestFilter;texture.magFilter=THREE.NearestFilter;
-  texture.generateMipmaps=false;texture.needsUpdate=true;
-  return {texture,width,height,stride,stats,sources,
-    dispose(){this.texture.dispose();}};
+  return {...atlas,stats,sources};
 }

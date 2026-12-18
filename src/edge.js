@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import {floatAtlas,writeHeader} from './atlas.js';
+import {buildBoundsTree} from './spatial-tree.js';
 
 const EPS = 1e-9;
 function coordinateKey(position, index) {
@@ -90,17 +92,17 @@ export function addTopologyEdgeData(geometry) {
  * point-to-finite-segment distance at the texel's 3D surface position.
  */
 export const EDGE_CANDIDATES = 24;
-export function buildEdgeNeighborhood(geometry,{maxDistance=.32,candidates=EDGE_CANDIDATES}={}){
+export function buildEdgeNeighborhood(geometry,{maxDistance=.32,candidates=EDGE_CANDIDATES,maxTextureSize=16384}={}){
   const pos=geometry.getAttribute('position');
   const mesh=geometry.getAttribute('aMeshId');
   const keys=Array.from({length:pos.count},(_,i)=>(mesh?mesh.getX(i)+'|':'')+coordinateKey(pos,i));
-  const edgeMap=new Map(), triCount=pos.count/3, triBounds=[];
+  const edgeMap=new Map(), triCount=pos.count/3, triBounds=new Float32Array(triCount*6);
   const opposite=[[1,2],[2,0],[0,1]];
   for(let t=0;t<triCount;t++){
     const pts=[0,1,2].map(c=>new THREE.Vector3().fromBufferAttribute(pos,t*3+c));
     const n=pts[1].clone().sub(pts[0]).cross(pts[2].clone().sub(pts[0])).normalize();
     const box=new THREE.Box3().setFromPoints(pts);
-    triBounds.push(box);
+    triBounds.set([box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z],t*6);
     for(let k=0;k<3;k++){
       const [a,b]=opposite[k],aKey=keys[t*3+a],bKey=keys[t*3+b];
       const id=aKey<bKey?aKey+'~'+bKey:bKey+'~'+aKey;
@@ -117,58 +119,74 @@ export function buildEdgeNeighborhood(geometry,{maxDistance=.32,candidates=EDGE_
     const box=new THREE.Box3().setFromPoints([a.a,a.b]);
     segments.push({a:a.a,b:a.b,angle:signed,box,triangles:[a.t,b.t],meshId:mesh?mesh.getX(a.t*3):0});
   }
-  const bounds=geometry.boundingBox||new THREE.Box3().setFromBufferAttribute(pos);
-  const cell=Math.max(.14,maxDistance*1.4);
-  const cells=new Map();
-  const cellPoint=(p)=>[Math.floor((p.x-bounds.min.x)/cell),Math.floor((p.y-bounds.min.y)/cell),Math.floor((p.z-bounds.min.z)/cell)];
-  const token=(x,y,z)=>x+','+y+','+z;
+  // Search a bounded nearest-neighbor tree, rather than sorting every
+  // feature in a coarse grid cell (quadratic on highly tessellated meshes).
+  edgeMap.clear();keys.length=0;
+  const segmentBounds=new Float32Array(segments.length*6);
+  const own=new Map();
   for(let i=0;i<segments.length;i++){
-    const box=segments[i].box.clone().expandByScalar(maxDistance);
-    const a=cellPoint(box.min),b=cellPoint(box.max);
-    for(let x=a[0];x<=b[0];x++)for(let y=a[1];y<=b[1];y++)for(let z=a[2];z<=b[2];z++){
-      const k=token(x,y,z);
-      if(!cells.has(k))cells.set(k,[]);
-      cells.get(k).push(i);
-    }
+    const s=segments[i],b=s.box;
+    segmentBounds.set([b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z],i*6);
+    for(const t of s.triangles){if(!own.has(t))own.set(t,[]);own.get(t).push(i);}
   }
-  const stride=1+candidates*2;
-  const texels=triCount*stride, width=Math.min(1024,Math.max(1,Math.ceil(Math.sqrt(texels))));
-  const height=Math.ceil(texels/width);
-  const packed=new Float32Array(width*height*4);
-  let overflow=0,maxFound=0;
-  const gap=(a,b)=>Math.hypot(
-    Math.max(0,a.min.x-b.max.x,b.min.x-a.max.x),
-    Math.max(0,a.min.y-b.max.y,b.min.y-a.max.y),
-    Math.max(0,a.min.z-b.max.z,b.min.z-a.max.z)
-  );
+  const tree=buildBoundsTree(segmentBounds,segments.length,8);
+  const counts=new Uint8Array(triCount);
+  const selected=segments.length?new Uint32Array(triCount*candidates):new Uint32Array(0);
+  let groupCount=0,overflow=0,maxFound=0;
+  const stack=new Int32Array(64),distances=new Float64Array(candidates),ids=new Uint32Array(candidates);
+  function gap(t,b,o){
+    let d=0;
+    for(let a=0;a<3;a++){const v=Math.max(0,triBounds[t*6+a]-b[o+a+3],b[o+a]-triBounds[t*6+a+3]);d+=v*v;}
+    return d;
+  }
+  const radius=(maxDistance+1e-4)**2;
+  for(let t=0;segments.length&&t<triCount;t++){
+    const ownIDs=own.get(t)||[],meshId=mesh?mesh.getX(t*3):0;
+    let count=0,top=0,truncated=false;
+    for(const id of ownIDs){if(count>=candidates)break;ids[count]=id;distances[count++]=-1;}
+    stack[top++]=0;
+    const worseThan=(d,id,j)=>d>distances[j]||(d===distances[j]&&id>ids[j]);
+    while(top){
+      const n=stack[--top],o=n*8,d=gap(t,tree.nodes,o);
+      const cutoff=count===candidates?Math.min(radius,distances[count-1]):radius;
+      if(d>cutoff){if(d<=radius)truncated=true;continue;}
+      const l=tree.nodes[o+6],r=tree.nodes[o+7];
+      if(l>=0){
+        const dl=gap(t,tree.nodes,l*8),dr=gap(t,tree.nodes,r*8);
+        if(dl<dr){stack[top++]=r;stack[top++]=l;}else{stack[top++]=l;stack[top++]=r;}
+        continue;
+      }
+      for(let j=-l-1;j<-l-1+r;j++){
+        const id=tree.order[j];
+        if(segments[id].meshId!==meshId||ownIDs.includes(id))continue;
+        const distance=gap(t,segmentBounds,id*6);
+        if(distance>radius)continue;
+        if(count===candidates){truncated=true;if(worseThan(distance,id,count-1))continue;}
+        let at=Math.min(count,candidates-1);
+        while(at>0&&!worseThan(distance,id,at-1)){ids[at]=ids[at-1];distances[at]=distances[at-1];at--;}
+        ids[at]=id;distances[at]=distance;count=Math.min(candidates,count+1);
+      }
+    }
+    if(truncated)overflow++;
+    maxFound=Math.max(maxFound,count+(truncated?1:0));
+    counts[t]=count;groupCount+=Math.ceil(count/4);
+    for(let j=0;j<count;j++)selected[t*candidates+j]=ids[j];
+  }
+  const segmentStart=triCount+groupCount;
+  const atlas=floatAtlas(segmentStart+segments.length*2,maxTextureSize);
+  const packed=atlas.texture.image.data;
+  let cursor=triCount;
   for(let t=0;t<triCount;t++){
-    const box=triBounds[t],a=cellPoint(box.min),b=cellPoint(box.max);
-    const nearby=new Set();
-    for(let x=a[0];x<=b[0];x++)for(let y=a[1];y<=b[1];y++)for(let z=a[2];z<=b[2];z++){
-      for(const index of cells.get(token(x,y,z))||[])nearby.add(index);
-    }
-    // Segment-AABB is a conservative lower bound. Always prioritize the
-    // source triangle's own feature edges to avoid losing short edge details.
-    const sorted=[...nearby].map(index=>{
-      const seg=segments[index],distance=gap(box,seg.box);
-      return {index,distance,own:seg.triangles.includes(t),sameMesh:seg.meshId===(mesh?mesh.getX(t*3):0)};
-    }).filter(x=>x.sameMesh&&(x.own||x.distance<=maxDistance+1e-4))
-      .sort((a,b)=>(Number(b.own)-Number(a.own))||a.distance-b.distance);
-    if(sorted.length>candidates)overflow++;
-    maxFound=Math.max(maxFound,sorted.length);
-    const count=Math.min(candidates,sorted.length),start=t*stride;
-    packed[start*4]=count;
-    for(let j=0;j<count;j++){
-      const segment=segments[sorted[j].index],base=(start+1+j*2)*4;
-      packed.set([segment.a.x,segment.a.y,segment.a.z,segment.angle],base);
-      packed.set([segment.b.x,segment.b.y,segment.b.z,0],base+4);
-    }
+    const count=counts[t];writeHeader(packed,t,count,cursor);
+    for(let j=0;j<count;j++)packed[cursor*4+j]=selected[t*candidates+j];
+    cursor+=Math.ceil(count/4);
   }
-  const texture=new THREE.DataTexture(packed,width,height,THREE.RGBAFormat,THREE.FloatType);
-  texture.minFilter=THREE.NearestFilter;texture.magFilter=THREE.NearestFilter;
-  texture.generateMipmaps=false;texture.needsUpdate=true;
-  return {texture,width,height,stride,segments,overflow,maxFound,
-    dispose(){this.texture.dispose();}};
+  for(let i=0;i<segments.length;i++){
+    const segment=segments[i],base=(segmentStart+i*2)*4;
+    packed.set([segment.a.x,segment.a.y,segment.a.z,segment.angle],base);
+    packed.set([segment.b.x,segment.b.y,segment.b.z,0],base+4);
+  }
+  return {...atlas,segmentStart,segments,overflow,maxFound};
 }
 export function segmentDistance3D(point,a,b){
   const e=b.clone().sub(a);

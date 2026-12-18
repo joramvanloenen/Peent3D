@@ -290,7 +290,7 @@ export class PeentGPU {
       uMode:U(0),uMin:U(bounds.min.clone()),uSize:U(size),uUVTexel:U(new THREE.Vector2(1/this.size,1/this.size)),
       uFeatureSegments:U(this.features.texture),
       uFeatureWidth:U(this.features.width),
-      uFeatureStride:U(this.features.stride),
+      uFeatureSegmentStart:U(this.features.segmentStart),
       uAngleThreshold:U(0)
     });
     this.uvBakeMaterial.uniforms.uUVTexel.value.set(1/this.size,1/this.size);
@@ -325,7 +325,7 @@ export class PeentGPU {
     // A tile has the same full-map viewport/UV coordinates as the old single
     // draw; scissoring bounds GPU work without changing ray seeds or samples.
     // Wait after each tile so the GPU queue can't starve the UI compositor.
-    const tile=this.sampleCount>=32?128:256;
+    const tile=this.model.triangleCount>=300000?64:this.sampleCount>=32?128:256;
     const axisTiles=Math.ceil(raySize/tile),tiles=axisTiles*axisTiles;
     const count=3*(tiles+1)+1;let completed=0;
     try{
@@ -365,10 +365,9 @@ export class PeentGPU {
     this.baking=true;
     let gpuStarted=false;
     try{
-      // Refuse an impossible feature atlas before allocating large CPU buffers.
-      // Import/preview remains unrestricted by this existing bake-only limit.
-      const limit=Math.floor(Math.min(1024,this.renderer.capabilities.maxTextureSize)*this.renderer.capabilities.maxTextureSize/49);
-      if(this.model.triangleCount>limit)throw Error('Mesh maps exceed the current baker limit ('+limit.toLocaleString()+' triangles on this GPU). The full mesh can still be viewed; reduce the mesh for baking.');
+      // Triangle IDs are encoded in three exact byte channels. Atlas sizes
+      // are otherwise based on actual records and the GPU's texture limits.
+      if(this.model.triangleCount>16777216)throw Error('Mesh exceeds the 24-bit triangle ID capacity (16,777,216 triangles).');
       if(!this.bakeGeometry){
         onProgress('Preparing full-resolution bake geometry…',.01);
         const geometry=await expandBakeMesh(this.model,message=>onProgress(message,.02));
@@ -379,14 +378,14 @@ export class PeentGPU {
       for(const key of ['features','runoff','uvSeams','bvh'])if(!this[key])needed.push(key);
       // CPU analyses are independent and run in a bounded worker pool. Only
       // complete transferable attributes/atlas buffers cross back to the UI.
-      const results=await runBakeAnalysis({...this.model,geometry:this.bakeGeometry},needed,(message,fraction)=>onProgress(message,.05+.5*fraction));
+      const results=await runBakeAnalysis({...this.model,geometry:this.bakeGeometry},needed,(message,fraction)=>onProgress(message,.05+.5*fraction),{maxTextureSize:this.renderer.capabilities.maxTextureSize});
       for(const key of ['features','runoff','uvSeams','bvh']){
         if(!results[key])continue;
         const atlases=key==='bvh'?[results.bvh.nodes,results.bvh.triangles]:[results[key]];
         for(const atlas of atlases){
           const limit=this.renderer.capabilities.maxTextureSize;
           if(atlas.width>limit||atlas.height>limit)
-            throw Error(key+' atlas exceeds GPU texture size; reduce mesh triangle count');
+            throw Error(key+' atlas exceeds the device texture dimensions');
         }
       }
       if(results.analysis){
@@ -498,7 +497,7 @@ export class PeentGPU {
     if(!rt){rt=target(width);this.effectMasks.set(key,rt);this.dirtyEffects.add(key);}
     if(!this.dirtyEffects.has(key))return this._paintOverride(effect,width,rt.texture);
     if(!this.smartMaterial){
-      const names=['uPosition','uNormal','uEdges','uAO','uThickness','uCurvature','uSignedMeanCurvature','uTriangleIndex','uRunoffSegments','uRunoffWidth','uRunoffStride',
+      const names=['uPosition','uNormal','uEdges','uAO','uThickness','uCurvature','uSignedMeanCurvature','uTriangleIndex','uRunoffSegments','uRunoffWidth',
         'uMask','uInvert','uSeed','uScale','uContrast','uBreakup',
         'uBreakupHardness','uBreakupPosition','uBreakupWidth','uEdgeDistance',
         'uAngleThreshold','uSoftness','uDensity','uLength','uWidth',
@@ -515,7 +514,7 @@ export class PeentGPU {
       uThickness:this.maps.thickness.texture,uCurvature:this.maps.curvature.texture,
       uSignedMeanCurvature:this.maps.signedMeanCurvature.texture,
       uTriangleIndex:this.maps.triangleIndex.texture,
-      uRunoffSegments:this.runoff.texture,uRunoffWidth:this.runoff.width,uRunoffStride:this.runoff.stride,
+      uRunoffSegments:this.runoff.texture,uRunoffWidth:this.runoff.width,
       uMask:effect.mask,uInvert:effect.maskInvert?1:0,uSeed:effect.seed??layer.seed??0,
       uScale:effect.scale??3,uContrast:effect.contrast??1,uBreakup:effect.breakup??0,
       uBreakupHardness:effect.breakupHardness??.55,
@@ -551,7 +550,6 @@ export class PeentGPU {
         uTriangleIndex:U(this.maps.triangleIndex.texture),
         uUVSeams:U(this.uvSeams.texture),
         uAtlasWidth:U(this.uvSeams.width),
-        uAtlasStride:U(this.uvSeams.stride),
         uResolution:U(width),uSeamPixels:U(this.seamFixWidth)
       });
       this.seamCopyMaterial=shader(quadVert,copyFrag,{
@@ -565,7 +563,6 @@ export class PeentGPU {
     u.uTriangleIndex.value=this.maps.triangleIndex.texture;
     u.uUVSeams.value=this.uvSeams.texture;
     u.uAtlasWidth.value=this.uvSeams.width;
-    u.uAtlasStride.value=this.uvSeams.stride;
     u.uResolution.value=width;
     u.uSeamPixels.value=this.seamFixWidth;
     // The first pass never samples its own render target. The second copies

@@ -8,33 +8,30 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install --no-audit --no-fund
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci --no-audit --no-fund
       - run: npm run check
-      - run: npm test
-      - run: npm run build
-      - run: npx electron-builder --win nsis portable --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: npm run dist:win
+      - name: Stage Windows binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release
+          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.7.0_x64-portable.exe
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe release/
       - uses: actions/upload-artifact@v4
         with:
           name: Peent3D-Windows
-          path: release/*
+          path: release/*.exe
           if-no-files-found: error
           retention-days: 14
-      - name: GUI shader smoke test (software WebGL2)
-        run: node tests/smoke.cjs
-        timeout-minutes: 6
-        continue-on-error: true
-      - name: Upload GUI smoke screenshot
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Peent3D-GUI-Smoke
-          path: tests/smoke*.png
-          if-no-files-found: ignore
-

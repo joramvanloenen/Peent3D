@@ -1,4 +1,5 @@
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 in vec2 vUv;
 uniform sampler2D uPosition;
@@ -13,14 +14,14 @@ uniform float uDistance;
 out vec4 frag;
 vec4 fetchNode(int i) { return texelFetch(uNodes,ivec2(i%uNodesWidth,i/uNodesWidth),0); }
 vec4 fetchTri(int i) { return texelFetch(uTriangles,ivec2(i%uTrianglesWidth,i/uTrianglesWidth),0); }
-bool boxHit(vec3 o,vec3 d,vec3 lo,vec3 hi,float maxDist) {
+float boxDistance(vec3 o,vec3 d,vec3 lo,vec3 hi,float maxDist) {
  vec3 inv=1./(d+vec3(1.e-8));
  vec3 a=(lo-o)*inv;
  vec3 b=(hi-o)*inv;
  vec3 tmin=min(a,b),tmax=max(a,b);
  float nearT=max(max(tmin.x,tmin.y),tmin.z);
  float farT=min(min(tmax.x,tmax.y),tmax.z);
- return farT>=max(nearT,0.) && nearT<maxDist;
+ return farT>=max(nearT,0.) && nearT<maxDist ? max(nearT,0.) : maxDist;
 }
 float triHit(vec3 o,vec3 d,vec3 v0,vec3 v1,vec3 v2) {
  vec3 e1=v1-v0,e2=v2-v0,p=cross(d,e2);
@@ -40,17 +41,17 @@ float traceMesh(vec3 origin,vec3 dir,float limit){
  int stack[48];int top=0;
  stack[top++]=0;
  float closest=limit;
- for(int iter=0;iter<192;iter++){
+ for(int iter=0;iter<768;iter++){
   if(top<=0)break;
   int id=stack[--top];
   vec4 a=fetchNode(id*3);
   vec4 b=fetchNode(id*3+1);
-  if(!boxHit(origin,dir,a.xyz,b.xyz,closest))continue;
+  if(boxDistance(origin,dir,a.xyz,b.xyz,closest)>=closest)continue;
   int left=int(round(a.w));
   int right=int(round(b.w));
   if(left<0){
    vec4 m=fetchNode(id*3+2);
-   int first=int(m.x+.5),count=int(m.y+.5);
+   int first=int(round(m.x)),count=int(m.y+.5);
    for(int j=0;j<4;j++){
     if(j>=count)break;
     int ix=(first+j)*3;
@@ -58,7 +59,12 @@ float traceMesh(vec3 origin,vec3 dir,float limit){
     if(hit>0.&&hit<closest)closest=hit;
    }
   }else{
-   if(top<46){stack[top++]=left;stack[top++]=right;}
+   if(top<46){
+     float dl=boxDistance(origin,dir,fetchNode(left*3).xyz,fetchNode(left*3+1).xyz,closest);
+     float dr=boxDistance(origin,dir,fetchNode(right*3).xyz,fetchNode(right*3+1).xyz,closest);
+     if(dl<dr){if(dr<closest)stack[top++]=right;if(dl<closest)stack[top++]=left;}
+     else{if(dl<closest)stack[top++]=left;if(dr<closest)stack[top++]=right;}
+   }
   }
  }
  return closest<limit ? closest : -1.;

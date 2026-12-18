@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import {floatAtlas} from './atlas.js';
+import {buildBoundsTree} from './spatial-tree.js';
 import {parseCompactOBJ} from './obj-import.js';
 import {prepareCompactScene} from './compact-geometry.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -238,54 +240,29 @@ function computeCurvature(g) {
   g.setAttribute('aCurvature',new THREE.BufferAttribute(values,1));
 }
 
-export function buildBVH(geometry) {
-  const pos=geometry.getAttribute('position');
-  const tris=[];
-  for(let t=0;t<pos.count/3;t++) {
-    const v=[];
-    for(let j=0;j<3;j++) v.push(new THREE.Vector3().fromBufferAttribute(pos,t*3+j));
-    const center=v[0].clone().add(v[1]).add(v[2]).multiplyScalar(1/3);
-    tris.push({v,center});
-  }
-  const nodes=[], ordered=[];
-  function build(list, depth) {
-    const id=nodes.length;
-    const min=new THREE.Vector3(Infinity,Infinity,Infinity);
-    const max=new THREE.Vector3(-Infinity,-Infinity,-Infinity);
-    for(const t of list) for(const p of t.v){min.min(p);max.max(p);}
-    const node={min,max,left:-1,right:-1,start:-1,count:0};
-    nodes.push(node);
-    if(list.length<=4 || depth>=32){
-      node.start=ordered.length;node.count=list.length;ordered.push(...list);
-    } else {
-      const extent=max.clone().sub(min);
-      const axis=extent.x>extent.y ? (extent.x>extent.z?'x':'z') : (extent.y>extent.z?'y':'z');
-      list.sort((a,b)=>a.center[axis]-b.center[axis]);
-      const m=Math.floor(list.length/2);
-      node.left=build(list.slice(0,m),depth+1);
-      node.right=build(list.slice(m),depth+1);
+export function buildBVH(geometry,{maxTextureSize=16384}={}) {
+  const pos=geometry.getAttribute('position'),count=pos.count/3;
+  const bounds=new Float32Array(count*6);
+  for(let t=0;t<count;t++){
+    for(let a=0;a<3;a++){
+      const v0=pos.array[t*9+a],v1=pos.array[t*9+3+a],v2=pos.array[t*9+6+a];
+      bounds[t*6+a]=Math.min(v0,v1,v2);bounds[t*6+a+3]=Math.max(v0,v1,v2);
     }
-    return id;
   }
-  build(tris,0);
-  function textureFromTexels(values) {
-    const texels=values.length/4, width=Math.min(1024,Math.max(1,Math.ceil(Math.sqrt(texels))));
-    const height=Math.ceil(texels/width);
-    const data=new Float32Array(width*height*4);data.set(values);
-    const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType);
-    texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestFilter;
-    texture.generateMipmaps=false;texture.needsUpdate=true;
-    return {texture,width,height};
+  const {nodes,order,nodeCount}=buildBoundsTree(bounds,count);
+  const nodeAtlas=floatAtlas(nodeCount*3,maxTextureSize),triAtlas=floatAtlas(count*3,maxTextureSize);
+  const nd=nodeAtlas.texture.image.data,td=triAtlas.texture.image.data;
+  for(let i=0;i<nodeCount;i++){
+    const o=i*8,k=i*12,left=nodes[o+6],right=nodes[o+7],leaf=left<0;
+    nd[k]=nodes[o];nd[k+1]=nodes[o+1];nd[k+2]=nodes[o+2];nd[k+3]=leaf?-1:left;
+    nd[k+4]=nodes[o+3];nd[k+5]=nodes[o+4];nd[k+6]=nodes[o+5];nd[k+7]=leaf?-1:right;
+    nd[k+8]=leaf?-left-1:-1;nd[k+9]=leaf?right:0;
   }
-  const nodeData=[];
-  for(const n of nodes){
-    nodeData.push(n.min.x,n.min.y,n.min.z,n.left);
-    nodeData.push(n.max.x,n.max.y,n.max.z,n.right);
-    nodeData.push(n.start,n.count,0,0);
+  for(let i=0;i<count;i++)for(let v=0;v<3;v++){
+    const src=order[i]*9+v*3,dst=i*12+v*4;
+    td[dst]=pos.array[src];td[dst+1]=pos.array[src+1];td[dst+2]=pos.array[src+2];
   }
-  const triangleData=[];
-  for(const t of ordered) for(const v of t.v) triangleData.push(v.x,v.y,v.z,0);
-  return {nodes:textureFromTexels(nodeData),triangles:textureFromTexels(triangleData),nodeCount:nodes.length,triangleCount:ordered.length,dispose(){
-    this.nodes.texture.dispose();this.triangles.texture.dispose();
+  return {nodes:nodeAtlas,triangles:triAtlas,nodeCount,triangleCount:count,dispose(){
+    this.nodes.dispose();this.triangles.dispose();
   }};
 }
