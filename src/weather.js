@@ -25,7 +25,36 @@ export class Weather {
  }
  reset(){
   for(const id of this.states.keys())this.clear(id);
+  this.positionCache?.dispose();this.positionCache=null;this.positionSource=null;
   this.flow.reset();this.scratch?.dispose();this.scratch=null;
+ }
+ // At 2K the distance between neighbours can be smaller than one half-float
+ // increment. Keep a single full-precision field shared by all weather layers.
+ positions(){
+  const g=this.gpu,source=g.maps.position.texture;
+  if(this.positionSource===source)return this.positionCache.texture;
+  if(!g.uvMesh||!g.renderer.extensions.has('EXT_color_buffer_float'))return source;
+  this.positionCache?.dispose();
+  const rt=this.positionCache=this.target(g.size,THREE.FloatType);
+  // Retain the saved bake's conservative coverage and gutters, then overwrite
+  // only actual surface samples with unrounded UV-interpolated positions.
+  const copy=new THREE.RawShaderMaterial({glslVersion:THREE.GLSL3,vertexShader:vertex,
+   uniforms:{src:{value:source}},depthTest:false,depthWrite:false,
+   fragmentShader:`precision highp float;uniform highp sampler2D src;out vec4 frag;
+    void main(){frag=texelFetch(src,ivec2(gl_FragCoord.xy),0);}`});
+  const surface=new THREE.RawShaderMaterial({glslVersion:THREE.GLSL3,side:THREE.DoubleSide,
+   depthTest:false,depthWrite:false,
+   vertexShader:`precision highp float;in vec3 position;in vec2 uv;out vec3 p;
+    void main(){p=position;gl_Position=vec4(uv*2.-1.,0.,1.);}`,
+   fragmentShader:`precision highp float;in vec3 p;out vec4 frag;void main(){frag=vec4(p,1.);}`});
+  const auto=g.renderer.autoClear;
+  try{
+   g._draw(copy,rt);
+   g.renderer.autoClear=false;
+   g._draw(surface,rt,g.uvScene);
+  }finally{g.renderer.autoClear=auto;copy.dispose();surface.dispose();}
+  this.positionSource=source;
+  return rt.texture;
  }
  allocate(size){
   const rt=this.target(size);
@@ -70,7 +99,7 @@ export class Weather {
    axes.push(h?new THREE.Vector3().fromArray(h.axis):new THREE.Vector3());
    strikes.push(h?new THREE.Vector4(h.width,h.depth,h.shear,h.length):new THREE.Vector4());
   }
-  const values={Position:g.maps.position.texture,Normal:g.maps.geometricNormal.texture,Edges:g.maps.edges.texture,
+  const values={Position:this.positions(),Normal:g.maps.geometricNormal.texture,Edges:g.maps.edges.texture,
    AO:g.maps.ao.texture,Triangle:g.maps.triangleIndex.texture,Runoff:g.runoff.texture,RunWidth:g.runoff.width,
    Mask:g.smartMasks.get(layer.id)?.texture||g.whiteTexture,Paint:layer.paintMaskEnabled===false?g.whiteTexture:g._mask(layer).texture,
    Axis:axes,Strike:strikes,Wash:s.wash??1,Supply:rinse?new THREE.Vector3():new THREE.Vector3(s.mud??.45,s.sand??.4,s.leaves??.25),

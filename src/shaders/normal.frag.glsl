@@ -1,4 +1,5 @@
 precision highp float;
+precision highp sampler2D;
 in vec2 vUv;
 uniform sampler2D uHeight;
 uniform sampler2D uCoverage;

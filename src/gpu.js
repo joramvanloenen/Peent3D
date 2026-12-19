@@ -34,9 +34,9 @@ const BLEND_MODES=['normal','multiply','screen','overlay','add','subtract','dark
 const MESH_MAPS=['position','worldNormal','curvature','id','elevation','normal','opacity','signedMeanCurvature','triangleIndex','geometricNormal'];
 export const MAP_NAMES=['baseColor','roughness','metalness','normal','height','materialAO','position','worldNormal','curvature','signedMeanCurvature','id','elevation','opacity','ao','bentNormal','thickness','edgeAngles','cavity'];
 
-function target(size,type=THREE.HalfFloatType){
+function target(size,type=THREE.HalfFloatType,filter=THREE.NearestFilter){
   const rt=new THREE.WebGLRenderTarget(size,size,{type,format:THREE.RGBAFormat,
-    minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,
+    minFilter:filter,magFilter:filter,
     generateMipmaps:false,depthBuffer:false,stencilBuffer:false});
   rt.texture.colorSpace=THREE.NoColorSpace;
   return rt;
@@ -322,10 +322,10 @@ export class PeentGPU {
     // A short nearest-valid expansion is required before half-resolution ray
     // tracing; otherwise missing UV corner samples turn into false occlusion.
     // Preserve RGBA (not just color) so positions/triangle IDs remain valid.
-    const width=source.width,height=source.height;
+    const width=source.width;
     const scratch=target(width),output=target(width);
     const material=shader(quadVert,padFrag,{
-      uTexture:U(source.texture),uTexel:U(new THREE.Vector2(1/width,1/height))
+      uTexture:U(source.texture)
     });
     let current=source;
     for(let pass=0;pass<passes;pass++){
@@ -853,6 +853,7 @@ export class PeentGPU {
       live.uDeposits.value=weather?.deposits?.texture||this.whiteTexture;
       live.uRustSaturation.value=layer.weather?.saturation??.46;
       live.uRelief.value=layer.weather?.relief??1;
+      live.uPosition.value=weather?this.weather.positions():this.maps.position.texture;
       live.uWeather.value=weather?layer.weather.profile:-1;
       live.uDamage.value=weather?weather.damage.texture:this.whiteTexture;
       live.uClimate.value=weather?weather.climate.texture:this.whiteTexture;
@@ -860,7 +861,7 @@ export class PeentGPU {
         const name=CHANNELS[channel];
         if(!enabled.has(name))continue;
         if(!activeChannels.has(name) && this.composites[i][name])continue;
-        if(!this.composites[i][name])this.composites[i][name]=target(this.size,OPTIONAL_CHANNELS.includes(name)?THREE.UnsignedByteType:THREE.HalfFloatType);
+        if(!this.composites[i][name])this.composites[i][name]=target(this.size,OPTIONAL_CHANNELS.includes(name)?THREE.UnsignedByteType:THREE.HalfFloatType,THREE.LinearFilter);
         const previous=i>0?this.composites[i-1][name]?.texture:null;
         if(!layer.visible && previous){
           // Hidden layers still get a cache copy, so later dependencies remain stable.
@@ -937,9 +938,18 @@ export class PeentGPU {
   _padFinal(name,source){
     if(!source)return;
     if(this.padded[name] && this.padded[name].width!==this.size){this.padded[name].dispose();this.padded[name]=null;}
-    if(!this.padded[name])this.padded[name]=target(this.size);
+    if(!this.padded[name]){
+      // Set sampling before the first framebuffer allocation. Only the final
+      // material is minified on the mesh, never the numerical simulation.
+      const rt=this.padded[name]=target(this.size,THREE.HalfFloatType,THREE.LinearFilter);
+      if(name!=='height'){
+        rt.texture.minFilter=THREE.LinearMipmapLinearFilter;
+        rt.texture.generateMipmaps=true;
+        rt.texture.anisotropy=Math.min(4,this.renderer.capabilities.getMaxAnisotropy()||1);
+      }
+    }
     if(!this.padScratch || this.padScratch.width!==this.size){this.padScratch?.dispose();this.padScratch=target(this.size);}
-    const mat=shader(quadVert,padFrag,{uTexture:U(source.texture),uTexel:U(new THREE.Vector2(1/this.size,1/this.size))});
+    const mat=shader(quadVert,padFrag,{uTexture:U(source.texture)});
     let current=source;
     for(let pass=0;pass<4;pass++){
       const output=pass%2===0?this.padScratch:this.padded[name];
@@ -948,12 +958,10 @@ export class PeentGPU {
       current=output;
     }
     mat.dispose();
-    this.padded[name].texture.minFilter=THREE.LinearFilter;
-    this.padded[name].texture.magFilter=THREE.LinearFilter;
   }
   _bakeNormalFromHeight(){
     if(this.normalResult && this.normalResult.width!==this.size){this.normalResult.dispose();this.normalResult=null;}
-    if(!this.normalResult)this.normalResult=target(this.size);
+    if(!this.normalResult)this.normalResult=target(this.size,THREE.HalfFloatType,THREE.LinearFilter);
     const last=this.composites.at(-1);
     const mat=shader(quadVert,normalFrag,{
       uHeight:U((this.interactive?null:this.padded.height?.texture)||last?.height?.texture||this.maps.elevation.texture),

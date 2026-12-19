@@ -1,6 +1,6 @@
 {
   "name": "peent3d",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "GPU-driven 3D material painter and mesh map baker for Windows",
   "type": "module",
   "scripts": {
@@ -20,7 +20,7 @@
     "test:brush-ui": "node tests/brush-gallery-smoke.cjs",
     "test:lighting-ui": "node tests/lighting-smoke.cjs",
     "test:textures-ui": "node tests/texture-set-smoke.cjs",
-    "test:weather-ui": "node tests/weather-smoke.cjs"
+    "test:weather-ui": "node tests/weather-smoke.cjs && node tests/weather-aliasing.cjs"
   },
   "dependencies": {
     "@awesome.me/webawesome": "3.16.0",

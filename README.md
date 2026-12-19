@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.17.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.17.1 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -332,6 +332,10 @@ Choose Mesh UVs or Triplanar and adjust tiling. Base color is decoded from sRGB;
 ### Cached project snapshots (version 3)
 
 Saving a project now writes a compressed binary archive containing the exact source UVs and positions, expanded paint geometry (including any fallback UV layout), lossless raw half-float/byte mesh maps, edge threshold caches, feature/runoff/seam atlases, and authored paint masks. Imported image files are embedded once even when reused by packed channels. Compression and archive decoding run in the background worker; GPU map transfer reports progress. Opening a new-format baked project restores all stored data directly, **without running Auto UV, CPU bake analysis, BVH construction, UV rasterization or ray baking**. Material layer composition uses the restored maps, so generators and painting remain editable. A manually requested rebake still works; it builds a BVH if needed. Legacy v1/v2 projects do not contain bake results and require a one-time bake before saving in the new format. Unbaked projects stay unbaked on reopen. Files may be larger than older projects because the bake is actually stored. The archive has a 1 GiB compressed / 2 GiB uncompressed snapshot limit.
+
+## v0.17.1 — Weathering precision
+
+Weathering uses a shared full-precision position cache on GPUs with float render targets (64 MiB at 2K). Finished material maps use filtered mipmaps in the viewport. Previously saved simulation results remain intact. To replace patterns already in a weather mask, duplicate the layer, reset weather on the copy and age it again.
 
 ## v0.17.0 — Weather
 

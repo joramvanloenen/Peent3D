@@ -64,9 +64,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release
-          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.17.0_x64-portable.exe
+          Copy-Item src-tauri/target/release/peent3d.exe release/Peent3D_0.17.1_x64-portable.exe
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe release/
-          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.17.0_x64-portable.exe) -PassThru
+          $app = Start-Process -FilePath (Resolve-Path release/Peent3D_0.17.1_x64-portable.exe) -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "Tauri app exited early: $($app.ExitCode)" }
           Stop-Process -Id $app.Id -Force
@@ -74,11 +74,12 @@ jobs:
       - name: Publish direct downloadable EXEs
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.17.0-preview
+          tag_name: v0.17.1-preview
           target_commitish: ${{ github.sha }}
-          name: Peent3D v0.17.0 — Surface runoff and metal impacts
+          name: Peent3D v0.17.1 — Weathering precision and viewport filtering
           prerelease: true
           body: |
+            - Fixed false drainage patterns on smooth surfaces and reduced moiré when viewing detailed materials at a distance. Existing weather states are preserved.
             - Paint over steel shows rust below chipped coating. Weather state now follows bake resolution up to 2048 px.
             - Use Rinse to wash residue downhill or Bombard to fire metal fragments at the mesh.
             - Hold or drag the Aging brush to age only the brushed surface, with adjustable exposure speed. Weather visible stack adds a transparent layer at the top.
