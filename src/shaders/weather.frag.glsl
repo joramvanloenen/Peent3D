@@ -35,7 +35,8 @@ float runoff(vec3 p,float age){
 // Exchange a bounded fraction of moisture with geometric neighbours.
 // Reject distant UV neighbours and opposing faces. Precomputed trajectories
 // above carry ledge-fed streams over UV cuts.
-float exchangeWater(vec3 p,vec3 n,float water,out float front){
+float exchangeWater(vec3 p,vec3 n,float water,out float front,out float wick){
+ wick=0.;
  front=0.;
  vec2 texel=1./vec2(textureSize(uClimate,0));
  float net=0.;
@@ -48,7 +49,8 @@ float exchangeWater(vec3 p,vec3 n,float water,out float front){
   if(q.a<.5||dist<.00001||dist>.09||abs(dot(n,d))>.25*dist)continue;
   vec3 otherNormal=texture(uNormal,uv).rgb*2.-1.;
   if(dot(n,otherNormal)<.8)continue;
-  vec2 neighbor=texture(uClimate,uv).rg;
+  vec4 neighbor=texture(uClimate,uv);
+  wick=max(wick,neighbor.a);
   float other=neighbor.r;
   front=max(front,neighbor.g);
 
@@ -82,11 +84,16 @@ void main(){
  float ridge=(1.-smoothstep(0.,.09,edges.r))*smoothstep(8.,85.,edges.b);
  float recess=(1.-smoothstep(.0,.13,edges.g))*smoothstep(6.,80.,edges.a);
  float shelter=clamp(recess+(ao.a>.001?1.-ao.r/ao.a:0.),0.,1.);
- float grain=weatherGrain(p,pixel);
- float textureGrain=weatherNoise(p*26.+5.);
+ // Keep exact contact profiles and trajectories independent of noise size.
+ float frequency=(uPass==0&&(uKind<=1||uKind==4||uKind==7))?1.:weatherScale();
+ vec3 detail=p*frequency;
+ float span=pixel*frequency;
+ float grain=weatherGrain(detail,span);
+ float textureGrain=mix(.5,weatherNoise(detail*26.+5.),resolvedDetail(26.,span));
  bool coat=uProfile==0||uProfile==3;
  // Mechanical state: accumulated fatigue, scratch depth, permanent dent, material loss.
  if(uPass==0){
+  if(uKind==8){frag=damage;return;}
   if(uKind==0||uKind==1||uKind==4||uKind==7){
    for(int i=0;i<8;i++){
     if(i>=uCount)break;
@@ -196,37 +203,45 @@ void main(){
  }
  if(uKind>=4&&uKind!=7){
   float prior=climate.r;
-  float front;
-  float diffuse=exchangeWater(p,n,prior,front);
+  float front,wick;
+  float diffuse=exchangeWater(p,n,prior,front,wick);
   climate.r=clamp(mix(prior,diffuse,min(dt,1.))+transport.r,0.,1.);
-  // Incoming loose oxide leaves a stain. Only the substrate can corrode.
-  climate.g=max(0.,climate.g+min(transport.g,0.));
-  climate.a+=max(transport.g,0.)*(1.-climate.a);
+  // A persistent stain is independent of oxide depth. Limit repeated
+  // rewetting so a single faint trace cannot saturate an entire panel.
+  if(uProfile<2){
+   float absorb=.79+.35*grain;
+   float trail=min(.85,transport.g*absorb);
+   float halo=.26*smoothstep(.02,.58,front)*(.45+.65*textureGrain);
+   // Short-range capillary bleed across connected, wet paint.
+   if(coat)halo=max(halo,wick*.49*smoothstep(.04,.55,climate.r));
+   climate.a=max(climate.a,max(trail,halo*min(dt,1.)));
+  }
   climate.b=clamp(climate.b+transport.b,0.,1.);
   // Vary wetting along each gravity path. Unbroken tracks otherwise
   // produce a uniform curtain of stains on planar walls.
-  float wetting=weatherNoise(p*vec3(9.,3.,9.)+.52*textureGrain);
+  float wetting=weatherNoise(detail*vec3(9.,3.,9.)+.52*textureGrain);
   float flow=uRain>0.?runoff(p,deposits.a+dt)*smoothstep(.38,.76,.76*wetting+.24*grain):0.;
   float rain=uKind==8?.53:uRain*(.024+.18*max(n.y,0.)+.19*shelter+.095*damage.b+.045*damage.g+.65*flow);
   float evaporation=.24*(1.-.86*shelter);
   climate.r=clamp(mix(climate.r,rain/evaporation,1.-pow(1.-evaporation,dt)),0.,1.);
-  climate.a+=(dt*flow*climate.r*.085+max(0.,prior-climate.r)*.22)*(1.-climate.a);
   // Direct spray detaches residue even on horizontal faces without downhill links.
   float spray=uKind==8?uWash*(1.-shelter)*climate.r:0.;
   climate.b*=exp(-.11*spray);
-  climate.g*=exp(-.042*spray);
-  climate.a*=exp(-dt*uWash*.08*flow-.16*spray);
   sediment+=1.-exp(-dt*uDust*.105*trap*(.42+.85*grain+.3*textureGrain));
   if(uProfile<2&&uCorrosion>0.){
    // Water attacks exposed substrate and creeps laterally under fractured paint.
-   float weak=.52*weatherNoise(p*5.7+textureGrain*.63)+.31*textureGrain+.17*grain;
+   float weak=.52*weatherNoise(detail*5.7+textureGrain*.63)+.31*textureGrain+.17*grain;
    float breach=max(damage.a,smoothstep(.15,.64,damage.g));
    float flaws=smoothstep(.63,.81,weak+.12*ridge+.08*shelter);
    float spread=smoothstep(.045,.35,front)*smoothstep(.24,.57,weak);
-   float exposure=coat?max(breach,spread*max(.15,flaws)) : 1.;
+   // Sparse coating pores initiate tiny independent corrosion sites.
+   // Suppress unresolved seeds before the nonlinear growth threshold.
+   float pore=coat?smoothstep(.79,.94,weatherNoise(detail*104.+37.))
+     *resolvedDetail(104.,span)*smoothstep(.33,.63,weak):0.;
+   float exposure=coat?max(pore,max(breach,spread*max(.15,flaws))) : 1.;
    float activeSites=.035+1.6*smoothstep(.39,.73,weak);
    float rate=.22*uCorrosion*exposure*climate.r*
-    (activeSites*(.65+2.6*shelter)+.38*shelter+.95*damage.g+.85*damage.b+1.6*spread);
+    ((activeSites+1.8*pore)*(.65+2.6*shelter)+.38*shelter+.95*damage.g+.85*damage.b+1.6*spread);
    climate.g+=(1.-exp(-dt*rate))*(1.-climate.g);
   }
  }

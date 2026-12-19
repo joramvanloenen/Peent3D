@@ -2,7 +2,7 @@
 
 **Peent3D** is an early-stage, GPU-based texture authoring application for **Windows**, designed for **texture authoring on imported meshes**. It runs as a Tauri 2 desktop application with a WebGL2 GPU backend, Three.js PBR preview, reusable UV-space mesh data, and a layer-based material editor.
 
-> **Status: v0.17.1 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
+> **Status: v0.18.0 experimental preview.** This repository is a substantial initial implementation, **not** feature-parity with Adobe Substance 3D Painter. Test the baker on your own meshes before depending on exported data. No commercial licensing or compatibility with Adobe is implied.
 
 ## What's new in v0.6.0 — Modern component workspace
 
@@ -333,6 +333,12 @@ Choose Mesh UVs or Triplanar and adjust tiling. Base color is decoded from sRGB;
 
 Saving a project now writes a compressed binary archive containing the exact source UVs and positions, expanded paint geometry (including any fallback UV layout), lossless raw half-float/byte mesh maps, edge threshold caches, feature/runoff/seam atlases, and authored paint masks. Imported image files are embedded once even when reused by packed channels. Compression and archive decoding run in the background worker; GPU map transfer reports progress. Opening a new-format baked project restores all stored data directly, **without running Auto UV, CPU bake analysis, BVH construction, UV rasterization or ray baking**. Material layer composition uses the restored maps, so generators and painting remain editable. A manually requested rebake still works; it builds a BVH if needed. Legacy v1/v2 projects do not contain bake results and require a one-time bake before saving in the new format. Unbaked projects stay unbaked on reopen. Files may be larger than older projects because the bake is actually stored. The archive has a 1 GiB compressed / 2 GiB uncompressed snapshot limit.
 
+## v0.18.0 — Rust stains and weathering detail
+
+**Size** scales object-space weather noise from 0.25× to 4×. Larger values make coarser patches. Surface shading updates immediately. New aging steps use the new scale, preserving recorded damage, brush radius and projectile size.
+
+**Paint over steel** develops sparse corrosion spots at microscopic flaws. Nearby damp paint absorbs iron pigment and downhill runoff leaves fading streaks. The Rust mask stores attached oxide and the Stains mask records discoloration. Rinsing preserves both and can extend existing stains.
+
 ## v0.17.1 — Weathering precision
 
 Weathering uses a shared full-precision position cache on GPUs with float render targets (64 MiB at 2K). Finished material maps use filtered mipmaps in the viewport. Previously saved simulation results remain intact. To replace patterns already in a weather mask, duplicate the layer, reset weather on the copy and age it again.
@@ -351,7 +357,7 @@ For painted metal, place a paint layer above a steel layer. Choose each layer’
 
 **Impact** dents the surface and builds coating fatigue. The viewing direction influences force in 3D. **Scratch** creates tapered cuts around the selected angle. **Hit variation** controls spread in shape, force and direction for new contacts. **Rust rate** controls future growth. Add a water drop to a chipped area and age it to bring out ochre stains, reddish scale and deep brown pits. **Surface relief** adjusts existing height and normal detail. These are artistic approximations. The damage affects PBR channels and height-derived normals without deforming vertices. Enabling weather on texture-only layers adds the damage to the existing material even where a texture channel was omitted.
 
-**Rinse × 10** applies clean water without introducing fresh deposits, wear or corrosion. Adjust **Wash strength** to change how readily deposits detach. A GPU drainage map routes water, dirt, loose oxide and mud along the steepest local 3D descent. Neighbouring samples exchange moisture. Flow slows in pockets and exits at exposed drops. Transport is area-weighted and bounded by texture capacity. Sand and leaves shed locally. Fresh bakes include drainage links across hard UV splits, while old cached maps only link smooth splits. Re-bake older projects if those extra links are needed. This is a shallow surface approximation with one downhill receiver per texel. It does not trace airborne drips to other surfaces.
+**Rinse × 10** applies clean water without introducing fresh deposits, wear or corrosion. Adjust **Wash strength** to change how readily deposits detach. A GPU drainage map routes water, dirt, iron pigment and mud along the steepest local 3D descent. Neighbouring samples exchange moisture. Flow slows in pockets and exits at exposed drops. Transport is area-weighted and bounded by texture capacity. Sand and leaves shed locally. Fresh bakes include drainage links across hard UV splits, while old cached maps only link smooth splits. Re-bake older projects if those extra links are needed. This is a shallow surface approximation with one downhill receiver per texel. It does not trace airborne drips to other surfaces.
 
 **Bombard** fires a random mix of metal blocks, slivers and shards, or the selected shape. Set the count, relative launch speed and size. A worker sweeps each randomly oriented convex fragment against mesh triangles and selects the first contact. The normal energy drives indentation and the remaining tangential velocity after friction drives a tapered scrape. Velocities and dimensions use normalized artist controls. The model omits spin during travel, deformation of the projectile and secondary bounces.
 

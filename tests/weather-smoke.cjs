@@ -39,8 +39,24 @@ const near=(actual,expected,tol=.035)=>assert.ok(Math.abs(actual-expected)<tol,'
   assert.ok((await read('climate'))[1]>.1,'Wet broken paint should oxidize');
   for(const [i,name] of ['color','height','normal'].entries())assert.notDeepEqual(fresh[i],aged[i],name+' must change during aging');
   const oxide=(await read('climate'))[1];
+  const trail=()=>page.evaluate(p=>Array.from({length:14},(_,i)=>
+   window.__peentWeatherPixel('climate',p[0],p[1]-(i+1)/256)[3]),uv);
+  const before=await trail();
   await click('weather-wash');await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
-  assert.ok((await read('climate'))[1]<oxide,'Rinse removes loose rust');
+  assert.equal((await read('climate'))[1],oxide,'Rinse preserves attached oxide');
+  const after=await trail();
+  assert.ok(after[7]>before[7]+.05,'Rinse carries pigment eight texels downhill');
+  const downhill=await page.evaluate(p=>window.__peentWeatherPixel('damage',p[0],p[1]-8/256),uv);
+  assert.ok(downhill[3]<.1,'The stain reaches intact paint');
+  const size=page.locator('.number-control:has(label:text-is("Size")) input[type=number]');
+  const radius=page.locator('.number-control:has(label:text-is("Contact radius")) input[type=number]');
+  const originalRadius=await radius.inputValue(),originalDamage=await read(),originalColor=(await material())[0];
+  await size.fill('3');await size.press('Tab');
+  await page.waitForFunction(([p,c])=>window.__peentReadMaterialPixel('baseColor',...p).some((v,i)=>v!==c[i]),[uv,originalColor]);
+  assert.equal(await radius.inputValue(),originalRadius);
+  assert.deepEqual(await read(),originalDamage);
+  assert.deepEqual(await trail(),after);
+  await size.fill('1');await size.press('Tab');
   assert.ok((await read())[3]>=worn[3],'Rinsing cannot restore paint');
   await click('weather-reset');await select('weather-profile',1);
   await select('weather-kind',3);await hit();
@@ -95,6 +111,7 @@ const near=(actual,expected,tol=.035)=>assert.ok(Math.abs(actual-expected)<tol,'
   await click('weather-storm');
   await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
   assert.equal((await read('climate'))[1],0);
+  assert.equal((await read('climate'))[3],0,'Clean water alone cannot supply iron pigment');
   // Add an unmasked weather pass above the existing materials. Check live
   // color before pointerup, sweep the brush and verify isolation on release.
   await click('weather-stack');

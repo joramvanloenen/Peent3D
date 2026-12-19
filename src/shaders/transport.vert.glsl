@@ -37,8 +37,10 @@ void main(){
  float q=1.-exp(-dt*link.z*(.32+.54*c.r));
  float shear=uWash*q*c.r;
  float mud=texelFetch(uDeposits,src,0).r;
- // Water, entrained loose oxide, dirt, mud. Attached oxide is less mobile.
- vec4 load=vec4(c.r*q,c.g*min(.34,shear*.16),c.b*min(.9,shear*1.35),mud*min(.7,shear*.78));
+ // Green carries discoloration potential. Wet oxide supplies pigment without
+ // losing metal scale. Rewetting a stain carries a diluted tint downstream.
+ float tint=max(c.g*.62,c.a*.91)*smoothstep(0.,.32,shear);
+ vec4 load=vec4(c.r*q,credit?tint:0.,c.b*min(.9,shear*1.35),mud*min(.7,shear*.78));
  ivec2 outPixel=credit?dst:src;
  float weight=credit?link.w/max(.1,texelFetch(uLinks,dst,0).w):-1.;
  flux=load*weight;

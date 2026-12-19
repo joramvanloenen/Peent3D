@@ -50,15 +50,23 @@ const assert=require('node:assert/strict');
     directions.add([links[4*i]-96-i%64,links[4*i+1]-96-Math.floor(i/64)].join());
     areas.push(links[4*i+3]);
    }
+   // Fresh paint with no impacts can oxidize at isolated pores only.
+   Object.assign(g.maps,{geometricNormal:normal,edges:empty,ao:empty,triangleIndex:empty});
+   g.runoff=empty;
+   const layer={id:1,name:'Enamel paint',paintMaskEnabled:false};
+   g.weather.step(layer,5,null);
+   const spots=read(g.weather.states.get(1).climate,32,32,192)
+    .filter((v,i)=>i%4===1&&v>.0001).length;
    const checker=target(),small=target(32);
    draw(checker,'vec4(vec3(mod(floor(gl_FragCoord.x)+floor(gl_FragCoord.y),2.)),1.)');
    g._padFinal('baseColor',checker);
    draw(small,'texture(src,vUv+vec2(.5/256.))',false,g.padded.baseColor.texture);
-   return {directions:directions.size,areaRatio:Math.max(...areas)/Math.min(...areas),
+   return {spots,directions:directions.size,areaRatio:Math.max(...areas)/Math.min(...areas),
     reduced:read(small,16,16,1)[0],original:read(g.padded.baseColor,16,16,2).filter((_,i)=>i%4===0)};
   });
   console.log(result,errors);
   assert.deepEqual(errors,[]);
+  assert.ok(result.spots>0&&result.spots<192*192*.05,'Corrosion starts at sparse coating flaws');
   assert.equal(result.directions,1);
   assert.ok(result.areaRatio<1.01);
   assert.ok(Math.abs(result.reduced-.5)<.02);

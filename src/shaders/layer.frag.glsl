@@ -148,9 +148,10 @@ void main(){
   if(!any(greaterThan(damage+climate,vec4(0.)))&&!any(greaterThan(deposits,vec3(0.)))){
    frag=vec4(mix(previous.rgb,value,mask),1.);return;
   }
-  vec3 p=pos.xyz;
+  vec3 p=pos.xyz*weatherScale();
+  footprint*=weatherScale();
   float fine=weatherGrain(p,footprint);
-  float flakes=weatherNoise(p*26.+5.);
+  float flakes=mix(.5,weatherNoise(p*26.+5.),resolvedDetail(26.,footprint));
   float mottle=weatherNoise(p*6.4+.55*flakes);
   float tooth=.58*flakes+.42*fine;
   float age=uWeather<2?climate.g:0.;
@@ -162,8 +163,8 @@ void main(){
   float cut=damage.g,dent=damage.b,dirt=climate.b,wet=climate.r;
   float crust=scale*smoothstep(.27,.75,tooth);
   float mud=deposits.r*smoothstep(.13,.62,tooth+.24*deposits.r);
-  float sand=deposits.g*smoothstep(.62,.85,weatherNoise(p*185.+13.));
-  float leaf=leafBits(p,n,deposits.b);
+  float sand=deposits.g*mix(.09,smoothstep(.62,.85,weatherNoise(p*185.+13.)),resolvedDetail(185.,footprint));
+  float leaf=leafBits(p,n,deposits.b)*resolvedDetail(95.,footprint);
   float dust=clamp(dirt*(.53+.92*tooth),0.,1.);
   float cover=max(max(dust,mud),max(sand,leaf));
   vec3 intact=value;
@@ -187,7 +188,13 @@ void main(){
     value=mix(intact,value,loss);
     value=mix(value,vec3(.48,.37,.24),lip*.36);
    }
-   value=mix(value,value*vec3(.72,.49,.33),climate.a);
+   // Absorbed iron tints surviving paint without lifting its surface.
+   if(uWeather<2){
+    float bleed=coat?(1.-loss)*.32*smoothstep(.012,.23,age):0.;
+    float tint=clamp(climate.a+bleed,0.,1.)*(.76+.24*tooth);
+    vec3 pigment=mix(vec3(.54,.235,.066),vec3(.19,.052,.016),tint);
+    value=mix(value,rustColor(pigment),tint*(1.-.78*scale*(coat?loss:1.)));
+   }
    value*=1.-.19*wet;
    value=mix(value,mix(vec3(.125,.093,.064),vec3(.52,.43,.305),tooth),dust);
    value=mix(value,mix(vec3(.12,.078,.048),vec3(.033,.021,.014),wet)*(.55+.84*tooth),mud);

@@ -646,12 +646,13 @@ function renderProperties(){
   }
   choice('Material','profile',['Paint over steel','Bare steel / iron','Non-rusting metal','Paint over non-rusting base']);
   choice('Tool','kind',['Impact','Scratch','Water drop','Dirt splatter',null,null,'Aging brush']);
-  const control=(name,key,min,max,step)=>root.append(numericControl({name,value:settings[key],min,max,step,defaultValue:weatherDefaults(layer)[key],onChange:v=>{settings[key]=v;if(key==='relief'||key==='saturation')mark(index(),'paint');}}));
+  const control=(name,key,min,max,step)=>root.append(numericControl({name,value:settings[key],min,max,step,defaultValue:weatherDefaults(layer)[key],onChange:v=>{settings[key]=v;if(key==='relief'||key==='saturation'||key==='noiseSize')mark(index(),'paint');}}));
   if(settings.kind===6)control('Aging speed / s','speed',1,60,1);
   else control('Force','force',.05,2,.05);
   control(settings.kind===6?'Brush radius':'Contact radius','radius',.025,.6,.005);
   if(settings.kind<=1)control('Hit variation','scatter',0,1,.01);
   if(settings.kind===1)control('Scratch angle','angle',-180,180,1);
+  control('Size','noiseSize',.25,4,.05);
   control('Surface relief','relief',0,2,.05);
   section('Environmental exposure');
   if(settings.profile<2){control('Rust rate','corrosion',0,3,.05);control('Rust saturation','saturation',0,1,.01);}
@@ -668,7 +669,7 @@ function renderProperties(){
   const actions=document.createElement('div');actions.className='property-actions weather-actions';
   const action=(id,label,fn)=>{const b=button(label,fn);b.id='weather-'+id;actions.append(b);return b;};
   action('age','Age × 10',()=>runWeather(layer,5,null,10));
-  action('wash','Rinse × 10',()=>runWeather(layer,8,null,10)).title='Flush loose deposits with clean water, without new dirt or oxidation';
+  action('wash','Rinse × 10',()=>runWeather(layer,8,null,10)).title='Wash away loose dirt and carry rust stains downhill. Attached rust stays in place.';
   action('bombard','Bombard',()=>runWeather(layer,7,null,Math.ceil(settings.shots/8)));
   action('storm','Age + impacts × 10',()=>runWeather(layer,4,null,10));
   const has=gpu.weather.states.has(layer.id);

@@ -16,11 +16,16 @@ float weatherNoise(vec3 p){
  vec2 row=mix(h.xz,h.yw,f.x);
  return mix(row.x,row.y,f.y);
 }
+uniform float uNoiseSize;
+float weatherScale(){return 1./clamp(uNoiseSize,.25,4.);}
+float resolvedDetail(float frequency,float footprint){
+ return 1.-smoothstep(.55,1.25,frequency*footprint);
+}
 // Fixed object-space frequencies keep the pattern stable when resizing.
 // Fade out sub-texel detail rather than sampling ever finer aliased noise.
 float weatherGrain(vec3 p,float footprint){
- float v=weatherNoise(p*59.+31.);
- v=mix(v,weatherNoise(p*113.+17.),.61*(1.-smoothstep(.65,1.65,113.*footprint)));
- if(footprint<.007)v=mix(v,weatherNoise(p*237.+47.),.42*(1.-smoothstep(.002,.007,footprint)));
+ float v=mix(.5,weatherNoise(p*59.+31.),resolvedDetail(59.,footprint));
+ v=mix(v,weatherNoise(p*113.+17.),.61*resolvedDetail(113.,footprint));
+ if(footprint<.007)v=mix(v,weatherNoise(p*237.+47.),.42*resolvedDetail(237.,footprint));
  return v;
 }

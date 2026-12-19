@@ -10,13 +10,13 @@ export function weatherDefaults(layer){
   /aluminium|aluminum|brass|copper|gold|stainless|titanium/i.test(layer.name)?2:
   layer.metallic>.55||/iron|steel|bare metal/i.test(layer.name)?1:0;
  return {profile,
-  launch:2.4,fragment:.11,shots:48,shape:0,wash:1,speed:20,mud:.45,sand:.4,leaves:.25,saturation:.46,scatter:.65,corrosion:1,relief:1,force:.68,radius:.15,angle:20,rain:.6,dust:.5,abrasion:.5,kind:0,time:0,events:0,enabled:true};
+  noiseSize:1,launch:2.4,fragment:.11,shots:48,shape:0,wash:1,speed:20,mud:.45,sand:.4,leaves:.25,saturation:.46,scatter:.65,corrosion:1,relief:1,force:.68,radius:.15,angle:20,rain:.6,dust:.5,abrasion:.5,kind:0,time:0,events:0,enabled:true};
 }
 export function weatherSettings(layer){return layer.weather??=weatherDefaults(layer);}
 export class Weather {
  constructor(gpu,target,shader){
   this.flow=new SurfaceFlow(gpu,target,shader);this.gpu=gpu;this.target=target;this.states=new Map();
-  const names='Position Normal Edges AO Triangle Runoff Damage Climate Mask Paint RunWidth Pass Kind Count Profile Point Face Force Radius Rain Abrasion Dust Seed Angle Scatter Incidence Corrosion Deposits Supply Start Dose Flux Wash Axis Strike'.split(' ');
+  const names='Position Normal Edges AO Triangle Runoff Damage Climate Mask Paint RunWidth Pass Kind Count Profile Point Face Force Radius Rain Abrasion Dust Seed Angle Scatter Incidence Corrosion NoiseSize Deposits Supply Start Dose Flux Wash Axis Strike'.split(' ');
   this.mat=shader(vertex,weatherShader(fragment),Object.fromEntries(names.map(k=>['u'+k,{value:null}])));
  }
  clear(id){
@@ -105,7 +105,7 @@ export class Weather {
    Axis:axes,Strike:strikes,Wash:s.wash??1,Supply:rinse?new THREE.Vector3():new THREE.Vector3(s.mud??.45,s.sand??.4,s.leaves??.25),
    Start:start?.point||points[0],Dose:dose,
    Incidence:hit&&g.view==='3d'?Math.abs(hit.normal.dot(g.camera.position.clone().sub(hit.point).normalize())):1,
-   Scatter:s.scatter??.65,Corrosion:rinse?0:s.corrosion??1,
+   Scatter:s.scatter??.65,NoiseSize:s.noiseSize??1,Corrosion:rinse?0:s.corrosion??1,
    Kind:kind,Count:impacts?.length??(hit?1:0),Profile:s.profile,Point:points,Face:faces,Force:s.force,Radius:s.radius,Rain:rinse?1:s.rain,
    Abrasion:rinse?0:s.abrasion,Dust:rinse?0:s.dust,Seed:s.events+1,Angle:s.angle*Math.PI/180};
   values.Flux=aging?this.flow.update(pair,values):g.whiteTexture;

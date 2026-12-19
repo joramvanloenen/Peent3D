@@ -803,7 +803,7 @@ export class PeentGPU {
     const geometryBounds=this.model.geometry.boundingBox;
     const uniforms={
       uSubstrate:U(this.whiteTexture),uSubstrateMode:U(0),
-      uDeposits:U(this.whiteTexture),uHasDeposits:U(0),uRustSaturation:U(.46),
+      uDeposits:U(this.whiteTexture),uHasDeposits:U(0),uRustSaturation:U(.46),uNoiseSize:U(1),
       uRelief:U(1),uWeather:U(-1),uDamage:U(this.whiteTexture),uClimate:U(this.whiteTexture),
       uPrevious:U(null),uPosition:U(this.maps.position.texture),
       uNormal:U(this.maps.worldNormal.texture),uSmartMask:U(this.whiteTexture),
@@ -851,6 +851,7 @@ export class PeentGPU {
       live.uSubstrateMode.value=substrate>=0?1:0;
       live.uHasDeposits.value=weather?.deposits?1:0;
       live.uDeposits.value=weather?.deposits?.texture||this.whiteTexture;
+      live.uNoiseSize.value=layer.weather?.noiseSize??1;
       live.uRustSaturation.value=layer.weather?.saturation??.46;
       live.uRelief.value=layer.weather?.relief??1;
       live.uPosition.value=weather?this.weather.positions():this.maps.position.texture;
