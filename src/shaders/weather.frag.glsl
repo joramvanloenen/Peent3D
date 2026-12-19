@@ -5,12 +5,15 @@ in vec2 vUv;
 out vec4 frag;
 uniform sampler2D uPosition,uNormal,uEdges,uAO,uTriangle,uRunoff,uDamage,uClimate,uMask,uPaint;
 uniform int uRunWidth,uPass,uKind,uCount,uProfile;
+uniform sampler2D uDeposits;
+uniform vec3 uStart,uSupply;
+uniform float uDose;
 uniform vec3 uPoint[8],uFace[8];
-uniform float uForce,uRadius,uRain,uAbrasion,uDust,uTime,uSeed,uAngle,uScatter,uIncidence,uCorrosion;
+uniform float uForce,uRadius,uRain,uAbrasion,uDust,uSeed,uAngle,uScatter,uIncidence,uCorrosion;
 // WEATHER_NOISE
 vec4 atlas(int i){return texelFetch(uRunoff,ivec2(i%uRunWidth,i/uRunWidth),0);}
 // Advance wet fronts along pre-integrated gravity trajectories from real ledges.
-float runoff(vec3 p){
+float runoff(vec3 p,float age){
  vec3 id=floor(texture(uTriangle,vUv).rgb+.5);
  int tri=int(dot(id,vec3(1.,256.,65536.)));
  vec4 h=atlas(tri);int start=int(h.g+.5)+65536*int(h.b+.5);
@@ -20,7 +23,7 @@ float runoff(vec3 p){
   int k=start+3*i;vec4 a=atlas(k),b=atlas(k+1);
   vec3 d=b.xyz-a.xyz;float t=clamp(dot(p-a.xyz,d)/max(dot(d,d),1.e-10),0.,1.);
   float travel=a.w+t*length(d);
-  float front=uTime*(.055+.16*uRain)*(.7+.6*weatherHash(vec3(b.w*997.)));
+  float front=age*(.055+.16*uRain)*(.7+.6*weatherHash(vec3(b.w*997.)));
   float r=.012+.027*atlas(k+2).x;
   flow=max(flow,(1.-smoothstep(.0,r,length(p-a.xyz-t*d)))*(1.-smoothstep(front,front+.04,travel)));
  }
@@ -55,12 +58,26 @@ void main(){
  if(pos.a<.5){frag=vec4(0.);return;}
  vec3 p=pos.xyz,n=normalize(texture(uNormal,vUv).xyz*2.-1.);
  float coverage=texture(uMask,vUv).r*texture(uPaint,vUv).r;
- vec4 damage=texture(uDamage,vUv),climate=texture(uClimate,vUv);
+ ivec2 pixelID=ivec2(gl_FragCoord.xy);
+ vec4 damage=texelFetch(uDamage,pixelID,0),climate=texelFetch(uClimate,pixelID,0);
+ vec4 deposits=uKind>=4?texelFetch(uDeposits,pixelID,0):vec4(0.);
+ float pixel=min(.06,max(length(dFdx(p)),length(dFdy(p))));
+ float dt=1.;
+ if(uKind==6){
+  // Sweep a soft capsule between samples, limited to the struck surface.
+  vec3 axis=uPoint[0]-uStart;
+  float t=clamp(dot(p-uStart,axis)/max(1.e-9,dot(axis,axis)),0.,1.);
+  vec3 d=(p-uStart-t*axis)/uRadius;
+  float falloff=(1.-smoothstep(.24,1.,length(d)))*smoothstep(.1,.65,dot(n,uFace[0]));
+  if(abs(dot(d,uFace[0]))>.38||falloff*coverage<=0.){
+   frag=uPass==0?damage:uPass==1?climate:deposits;return;
+  }
+  dt=uDose*falloff*min(1.,1.6*uRadius/max(.0001,length(axis)));
+ }
  vec4 edges=texture(uEdges,vUv),ao=texture(uAO,vUv);
  float ridge=(1.-smoothstep(0.,.09,edges.r))*smoothstep(8.,85.,edges.b);
  float recess=(1.-smoothstep(.0,.13,edges.g))*smoothstep(6.,80.,edges.a);
  float shelter=clamp(recess+(ao.a>.001?1.-ao.r/ao.a:0.),0.,1.);
- float pixel=min(.06,max(length(dFdx(p)),length(dFdy(p))));
  float grain=weatherNoise(p*113.+17.);
  float textureGrain=weatherNoise(p*26.+5.);
  bool coat=uProfile==0||uProfile==3;
@@ -110,12 +127,23 @@ void main(){
     if(coat)damage.a=max(damage.a,smoothstep(threshold-.07,threshold+.07,damage.r*(1.+ridge*.5)));
    }
   }
-  if(uKind==4||uKind==5){
-   float flux=uAbrasion*(.002+.042*ridge+.008*max(n.y,0.))*(.3+grain+textureGrain*.65);
+  if(uKind>=4){
+   float flux=dt*uAbrasion*(.002+.042*ridge+.008*max(n.y,0.))*(.3+grain+textureGrain*.65);
    damage.a+=flux*(coat?1.:.24);
    damage.g+=flux*.24;
   }
   frag=mix(texture(uDamage,vUv),clamp(damage,0.,1.),coverage);return;
+ }
+ // Fine particles are retained by sheltered pockets and upward faces.
+ // The fourth channel is a local clock so brushing never advances distant runoff.
+ float trap=clamp(.19+.7*max(n.y,0.)+1.65*shelter+.65*damage.b+.22*damage.g,0.,2.);
+ if(uPass==2){
+  float wet=climate.r;
+  vec3 rates=uSupply*trap*vec3(.11*wet,.052*(1.-.55*wet),.04);
+  rates*=.35+textureGrain+.45*grain;
+  vec3 load=1.-(1.-deposits.rgb)*exp(-rates*dt);
+  frag=mix(deposits,vec4(load,min(1024.,deposits.a+dt)),coverage);
+  return;
  }
  // Climate state: moisture, oxide, retained sediment and dried runoff.
  float water=0.,sediment=0.;
@@ -139,20 +167,20 @@ void main(){
    }
   }
  }
- if(uKind==4||uKind==5){
+ if(uKind>=4){
   float prior=climate.r;
   float front;
   climate.r=exchangeWater(p,n,prior,front);
   // Vary wetting along each gravity path. Unbroken tracks otherwise
   // produce a uniform curtain of stains on planar walls.
   float wetting=weatherNoise(p*vec3(9.,3.,9.)+.52*textureGrain);
-  float flow=uRain>0.?runoff(p)*smoothstep(.38,.76,.76*wetting+.24*grain):0.;
+  float flow=uRain>0.?runoff(p,deposits.a+dt)*smoothstep(.38,.76,.76*wetting+.24*grain):0.;
   float rain=uRain*(.024+.18*max(n.y,0.)+.19*shelter+.095*damage.b+.045*damage.g+.65*flow);
   float evaporation=.24*(1.-.86*shelter);
-  climate.r=clamp(climate.r*(1.-evaporation)+rain,0.,1.);
-  climate.a+=(flow*climate.r*.085+max(0.,prior-climate.r)*.22)*(1.-climate.a);
-  climate.b*=1.-.12*flow*climate.r;
-  sediment+=uDust*.025*(max(n.y,0.)+.45*shelter)*grain;
+  climate.r=clamp(mix(climate.r,rain/evaporation,1.-pow(1.-evaporation,dt)),0.,1.);
+  climate.a+=(dt*flow*climate.r*.085+max(0.,prior-climate.r)*.22)*(1.-climate.a);
+  climate.b*=pow(1.-.12*flow*climate.r,dt);
+  sediment+=1.-exp(-dt*uDust*.105*trap*(.42+.85*grain+.3*textureGrain));
   if(uProfile<2&&uCorrosion>0.){
    // Water attacks exposed substrate and creeps laterally under fractured paint.
    float weak=.52*weatherNoise(p*5.7+textureGrain*.63)+.31*textureGrain+.17*grain;
@@ -163,7 +191,7 @@ void main(){
    float activeSites=.035+1.6*smoothstep(.39,.73,weak);
    float rate=.22*uCorrosion*exposure*climate.r*
     (activeSites*(.65+2.6*shelter)+.38*shelter+.95*damage.g+.85*damage.b+1.6*spread);
-   climate.g+=(1.-exp(-rate))*(1.-climate.g);
+   climate.g+=(1.-exp(-dt*rate))*(1.-climate.g);
   }
  }
  climate.r+=water;climate.b+=sediment*(1.-climate.b);

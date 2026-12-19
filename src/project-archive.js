@@ -144,7 +144,8 @@ export function validateProjectSnapshot(project){
  }
  for(const [id,pair] of Object.entries(c.weather||{})){
   if(!project.layers.some(l=>l.id===id&&l.weather))throw Error('Missing weathering layer.');
-  for(const field of ['damage','climate']){
+  for(const field of ['damage','climate','deposits']){
+   if(field==='deposits'&&!pair.deposits)continue;
    const record=pair[field];if(![256,512,1024].includes(record?.width)||record.type!=='half'||record.width!==pair.damage.width)throw Error('Invalid weathering state.');
    map(record,record.width);
   }

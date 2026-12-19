@@ -768,10 +768,10 @@ export class PeentGPU {
       }
     }
   }
-  compose(layers=this.layers,interactive=false){
-    for(const _ of this._composeSteps(layers,interactive)){} // interactive path stays synchronous
+  compose(layers=this.layers,interactive=false,liveWeather=false){
+    for(const _ of this._composeSteps(layers,interactive,liveWeather)){} // interactive path stays synchronous
   }
-  *_composeSteps(layers=this.layers,interactive=false){
+  *_composeSteps(layers=this.layers,interactive=false,liveWeather=false){
     this.layers=layers;
     this.interactive=interactive;
     if(!this.maps.position)return;
@@ -802,6 +802,7 @@ export class PeentGPU {
     let start=Math.min(this.dirtyFrom,this.composites.length);
     const geometryBounds=this.model.geometry.boundingBox;
     const uniforms={
+      uDeposits:U(this.whiteTexture),uHasDeposits:U(0),uRustSaturation:U(.46),
       uRelief:U(1),uWeather:U(-1),uDamage:U(this.whiteTexture),uClimate:U(this.whiteTexture),
       uPrevious:U(null),uPosition:U(this.maps.position.texture),
       uNormal:U(this.maps.worldNormal.texture),uSmartMask:U(this.whiteTexture),
@@ -824,7 +825,7 @@ export class PeentGPU {
     const viewChannel=this.channel==='normal'?'normalDetail':this.channel;
     const priority=viewChannel!=='material'&&channelSet.has(viewChannel)
       ?viewChannel:(channelSet.has('baseColor')?'baseColor':channelSet.values().next().value);
-    const activeChannels=interactive&&this.channel==='smartMask'
+    const activeChannels=liveWeather?channelSet:interactive&&this.channel==='smartMask'
       ?new Set():interactive&&channelSet.size>1?new Set(priority?[priority]:[]):channelSet;
     // Compose only dirty layers AND material channels; previous outputs remain cached.
     for(let i=start;i<layers.length;i++){
@@ -835,6 +836,9 @@ export class PeentGPU {
       const smart=yield* this._renderSmartMask(layer,geometryBounds);
       live.uSmartMask.value=smart.texture;
       const weather=layer.weather?.enabled&&this.weather.states.get(layer.id);
+      live.uHasDeposits.value=weather?.deposits?1:0;
+      live.uDeposits.value=weather?.deposits?.texture||this.whiteTexture;
+      live.uRustSaturation.value=layer.weather?.saturation??.46;
       live.uRelief.value=layer.weather?.relief??1;
       live.uWeather.value=weather?layer.weather.profile:-1;
       live.uDamage.value=weather?weather.damage.texture:this.whiteTexture;
@@ -1359,8 +1363,9 @@ export class PeentGPU {
       const pair=this.weather.states.get(layer.id);
       if(pair&&layer.weather?.enabled){
         const names=['Fatigue','Scratches','Dents','Loss','Moisture','Rust','Dirt','Stains'];
+        if(pair.deposits)names.push('Mud','Sand','Organic');
         for(let j=0;j<names.length;j++){
-          files['Weather_'+(i+1)+'_'+names[j]+'.png']=await this.mapPNG(j<4?pair.damage:pair.climate,4+j%4);
+          files['Weather_'+(i+1)+'_'+names[j]+'.png']=await this.mapPNG(j<4?pair.damage:j<8?pair.climate:pair.deposits,4+j%4);
         }
       }
       const mask=this.smartMasks.get(layer.id);
@@ -1413,7 +1418,7 @@ export class PeentGPU {
     cache.weather={};
     for(const [id,pair] of this.weather.states){
       const record=cache.weather[id]={};
-      for(const key of ['damage','climate'])jobs.push([record,key,pair[key]]);
+      for(const key of Object.keys(pair))jobs.push([record,key,pair[key]]);
     }
     for(const [name,rt] of Object.entries(this.maps))jobs.push([cache.maps,name,rt]);
     for(const [key,rt] of this.edgeMaps)if(rt!==this.maps.edges)jobs.push([cache.edgeMaps,key,rt]);
@@ -1456,7 +1461,7 @@ export class PeentGPU {
       const jobs=[];
       for(const [id,record] of Object.entries(cache.weather||{})){
         const pair={};this.weather.states.set(id,pair);
-        for(const key of ['damage','climate'])jobs.push([key,record[key],rt=>pair[key]=rt]);
+        for(const key of ['damage','climate','deposits'])if(record[key])jobs.push([key,record[key],rt=>pair[key]=rt]);
       }
       for(const [key,c] of Object.entries(cache.maps))jobs.push([key,c,rt=>this.maps[key]=rt]);
       for(const [key,c] of Object.entries(cache.edgeMaps||{}))jobs.push([key,c,rt=>this.edgeMaps.set(key,rt)]);
@@ -1470,7 +1475,7 @@ export class PeentGPU {
         try{upload.uniforms.uSaved.value=src;this._draw(upload,rt);await this.waitForGPU();}
         catch(e){rt.dispose();throw e;}
         finally{src.dispose();}
-        if(c.linear||name==='damage'||name==='climate')rt.texture.minFilter=rt.texture.magFilter=THREE.LinearFilter;
+        if(c.linear||name==='damage'||name==='climate'||name==='deposits')rt.texture.minFilter=rt.texture.magFilter=THREE.LinearFilter;
         store(rt);onProgress('Restored saved '+name+' · '+(i+1)+'/'+jobs.length,.72*(i+1)/jobs.length);
         await new Promise(resolve=>setTimeout(resolve,0));
       }

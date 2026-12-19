@@ -1,4 +1,8 @@
 precision highp float;
+precision highp int;
+uniform sampler2D uDeposits;
+uniform int uHasDeposits;
+uniform float uRustSaturation;
 in vec2 vUv;
 uniform sampler2D uPrevious,uDamage,uClimate;
 uniform int uWeather;
@@ -83,6 +87,21 @@ vec3 blendLayer(vec3 base,vec3 layer,int mode){
  if(mode==7)return max(base,layer);                       // Lighten
  return layer;                                            // Normal
 }
+// Sparse, tapered fragments in small object-space cells. The short axis
+// follows the surface plane so a fragment reads as a flake rather than a dot.
+float leafBits(vec3 p,vec3 n,float amount){
+ vec3 cell=floor(p*31.),q=fract(p*31.)-.5;
+ float seed=weatherHash(cell);
+ float angle=6.283*weatherHash(cell+7.);
+ vec3 t=normalize(cross(abs(n.y)>.95?vec3(0,0,1):vec3(0,1,0),n));
+ vec3 axis=t*cos(angle)+cross(n,t)*sin(angle);
+ float x=dot(q,axis),y=dot(q,cross(n,axis));
+ float tip=abs(x)*2.9+abs(y+.32*x*x)*7.4+abs(dot(n,q))*2.5;
+ return (1.-smoothstep(.72,1.08,tip))*smoothstep(seed,seed+.06,amount*.65);
+}
+vec3 rustColor(vec3 c){
+ return mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,uRustSaturation);
+}
 void main(){
  vec4 pos=texture(uPosition,vUv);
  if(pos.a<.5){frag=vec4(0.);return;}
@@ -107,7 +126,7 @@ void main(){
  }
  vec4 image=uHasImage==1?(uProjection==1?triplanarImage(pos.xyz*uScale,n):texture(uImage,vUv*uScale)):vec4(1.);
  float variation=0.;
- if(uStrength>0.0001&&(uMode==0||(uHasImage==0&&(uMode==1||uMode==3)))){
+ if(!missing&&uStrength>0.0001&&(uMode==0||(uHasImage==0&&(uMode==1||uMode==3)))){
    float noiseValue=uProjection==1?triplanarNoise(pos.xyz*uScale*3.+uSeed,n):fbm(vUv*uScale*4.+uSeed);
    variation=(noiseValue-.5)*uStrength;
  }
@@ -121,6 +140,11 @@ void main(){
  // previous material but the dent and oxide still belong to this contact.
  value=missing?previous.rgb:blendLayer(previous.rgb,value,uBlendMode);
  if(uWeather>=0&&uMode<4){
+  vec3 deposits=uHasDeposits==1?texture(uDeposits,vUv).rgb:vec3(0.);
+  // Skip expensive object-space particle shading on unpainted texels.
+  if(!any(greaterThan(damage+climate,vec4(0.)))&&!any(greaterThan(deposits,vec3(0.)))){
+   frag=vec4(mix(previous.rgb,value,mask),1.);return;
+  }
   vec3 p=pos.xyz;
   float fine=weatherNoise(p*113.+17.);
   float flakes=weatherNoise(p*26.+5.);
@@ -134,6 +158,11 @@ void main(){
   float lip=4.*loss*(1.-loss);
   float cut=damage.g,dent=damage.b,dirt=climate.b,wet=climate.r;
   float crust=scale*smoothstep(.27,.75,tooth);
+  float mud=deposits.r*smoothstep(.13,.62,tooth+.24*deposits.r);
+  float sand=deposits.g*smoothstep(.62,.85,weatherNoise(p*185.+13.));
+  float leaf=leafBits(p,n,deposits.b);
+  float dust=clamp(dirt*(.53+.92*tooth),0.,1.);
+  float cover=max(max(dust,mud),max(sand,leaf));
   if(coat)value=mix(value,previous.rgb,loss);
   if(uMode==0){
    // Warm primer at torn paint, polished steel inside a fresh groove.
@@ -143,20 +172,26 @@ void main(){
    vec3 ochre=mix(vec3(.24,.046,.009),vec3(.59,.21,.036),tooth);
    vec3 rust=mix(ochre,iron,smoothstep(.14,.55,front+.4*(mottle-.5)));
    rust*=.58+.88*fine-.38*pit;
-   value=mix(value,vec3(.49,.19,.037),.56*stain);
-   value=mix(value,rust,scale);
-   value=mix(value,vec3(.095,.063,.032),dirt);
+   value=mix(value,rustColor(vec3(.32,.14,.05)),.56*stain);
+   value=mix(value,rustColor(rust),scale);
+
    value=mix(value,value*vec3(.72,.49,.33),climate.a);
    value*=1.-.19*wet;
+   value=mix(value,mix(vec3(.125,.093,.064),vec3(.52,.43,.305),tooth),dust);
+   value=mix(value,mix(vec3(.12,.078,.048),vec3(.033,.021,.014),wet)*(.55+.84*tooth),mud);
+   value=mix(value,vec3(.36,.265,.145)*(.58+.65*fine),sand);
+   value=mix(value,mix(vec3(.048,.038,.012),vec3(.24,.119,.034),flakes),leaf);
   }else if(uMode==1){
    float rough=mix(value.r,.26,cut);
-   value=vec3(mix(mix(rough,.73+.25*tooth,max(scale,dirt)),.13,wet*(1.-.73*scale)));
+   rough=mix(mix(rough,.73+.25*tooth,scale),.13,wet*(1.-.73*scale));
+   value=vec3(mix(rough,.91-.37*wet*mud,cover));
   }else if(uMode==2){
-   value=mix(value,vec3(.94),cut)*(1.-max(scale,dirt));
+   value=mix(value,vec3(.94),cut)*(1.-max(scale,cover));
   }else{
    float rim=smoothstep(.003,.032,dent)*(1.-smoothstep(.032,.092,dent));
    float relief=.028*lip+.011*rim-.21*dent-.064*cut-.032*damage.a;
-   relief+=.01*dirt+.016*stain*(1.-scale)+.048*crust-.071*pit+.038*scale*(fine-.5);
+   relief+=dust*(.009+.021*fine)+mud*(.043+.033*tooth)+.021*sand+.035*leaf;
+   relief+=.016*stain*(1.-scale)+.048*crust-.071*pit+.038*scale*(fine-.5);
    value=clamp(value+vec3(uRelief*relief),0.,1.);
   }
  }

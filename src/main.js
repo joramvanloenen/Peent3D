@@ -410,6 +410,11 @@ function renderLayers(){
        @dragend=${()=>{draggedLayer=null;document.querySelectorAll('.drop-before,.drop-after').forEach(el=>el.classList.remove('drop-before','drop-after'));}}><peent-icon name="grip"></peent-icon></span>
     </div>
     ${expanded?html`<div class="mask-children">
+      ${gpu.weather.states.has(layer.id)?html`<div class="layer-mask-row weather-row ${focus&&propertyContext==='weather'?'selected':''}">
+       <button class="eye" title="Toggle weather" @click=${()=>{layer.weather.enabled=!layer.weather.enabled;mark(i,'paint');renderLayers();if(focus)renderProperties();}}><peent-icon name=${layer.weather.enabled?'eye':'eyeOff'}></peent-icon></button>
+       <button class="mask-row-name" @click=${()=>{selected=layer.id;setContext('weather');}}>Weather · ${layer.weather.enabled?'Active':'Bypassed'}</button>
+       ${rowDelete('Remove weather',()=>{gpu.weather.clear(layer.id);layer.weather.time=layer.weather.events=0;mark(i,'paint');renderLayers();if(focus)renderProperties();})}
+      </div>`:nothing}
       ${layer.paintMaskEnabled!==false?html`<div class="layer-mask-row paint-mask-row ${focus&&paintTarget==='layer'&&propertyContext==='paint'?'selected':''}" @click=${e=>selectPaintRow(layer,e)}>
        <span class="mask-glyph"><peent-icon name="mask"></peent-icon></span><button class="mask-row-name" title="Paint mask · Alt-click to isolate">Paint mask</button>${rowDelete('Remove paint mask',()=>removePaintMask(layer))}
       </div>`:html`<button class="layer-mask-row paint-mask-row" @click=${()=>addPaintMask(layer)} title="Add a paint mask"><peent-icon name="plus"></peent-icon> Paint mask</button>`}
@@ -548,7 +553,7 @@ function undoRedo(redo){
 function setContext(context){
  const layer=currentLayer();if(!layer)return;
  propertyContext=context;
- if(context==='weather'){paintTarget='layer';setTool('weather',false);}
+ if(context==='weather'){$('channel-view').value='material';expandedLayers.add(layer.id);paintTarget='layer';setTool('weather',false);}
  else if(context==='paint'){
    if(paintTarget==='effect'&&!layer.masks.some(m=>m.id===selectedMaskId&&!isModifier(m.mask)))paintTarget='layer';
    if(!['paint','erase','restore','fill'].includes(tool))setTool('paint',false);
@@ -623,28 +628,46 @@ function renderProperties(){
   if(!gpu.maps.position){root.textContent='Bake mesh maps to simulate surface weathering.';return;}
   function choice(name,key,choices){
    const el=document.createElement('select');el.id='weather-'+key;
-   choices.forEach((v,i)=>el.append(new Option(v,String(i))));el.value=String(settings[key]);
+   choices.forEach((v,i)=>{if(v)el.append(new Option(v,String(i)));});el.value=String(settings[key]);
    row(name,el,v=>{settings[key]=Number(v);if(key==='profile')mark(index(),'paint');renderProperties();},'change');
   }
+  const top=button('＋ Weather visible stack',()=>{
+   const overlay=newLayer({name:'Surface weather',texturesOnly:true,masks:[],opacity:1});
+   overlay.weather={...settings,kind:6,enabled:true,time:0,events:0};
+   layers.push(overlay);selected=overlay.id;selectedMaskId=null;
+   mark(layers.length-1);setContext('weather');
+  });
+  top.id='weather-stack';top.title='Add a transparent weather layer above all visible materials';
+  root.append(top);
+  if(!layer.visible||layer.opacity<1||layer.masks.some(m=>m.mask&&m.enabled!==false)||index()<layers.length-1){
+   const note=document.createElement('div');note.className='texture-map-summary';
+   note.textContent=!layer.visible?'Layer hidden. Show it to see weather.':'Layer masks, opacity and layers above limit where weather appears.';
+   root.append(note);
+  }
   choice('Material','profile',['Paint over steel','Bare steel / iron','Non-rusting metal','Paint over non-rusting base']);
-  choice('Click on mesh','kind',['Impact','Scratch','Water drop','Dirt splatter']);
-  const control=(name,key,min,max,step)=>root.append(numericControl({name,value:settings[key],min,max,step,defaultValue:weatherDefaults(layer)[key],onChange:v=>{settings[key]=v;if(key==='relief')mark(index(),'paint');}}));
-  control('Force','force',.05,2,.05);control('Contact radius','radius',.025,.6,.005);
+  choice('Tool','kind',['Impact','Scratch','Water drop','Dirt splatter',null,null,'Aging brush']);
+  const control=(name,key,min,max,step)=>root.append(numericControl({name,value:settings[key],min,max,step,defaultValue:weatherDefaults(layer)[key],onChange:v=>{settings[key]=v;if(key==='relief'||key==='saturation')mark(index(),'paint');}}));
+  if(settings.kind===6)control('Aging speed / s','speed',1,60,1);
+  else control('Force','force',.05,2,.05);
+  control(settings.kind===6?'Brush radius':'Contact radius','radius',.025,.6,.005);
   if(settings.kind<=1)control('Hit variation','scatter',0,1,.01);
   if(settings.kind===1)control('Scratch angle','angle',-180,180,1);
   control('Surface relief','relief',0,2,.05);
   section('Environmental exposure');
-  if(settings.profile<2)control('Rust rate','corrosion',0,3,.05);
-  control('Rain & leaks','rain',0,1,.01);control('Airborne dirt','dust',0,1,.01);control('Erosion','abrasion',0,1,.01);
+  if(settings.profile<2){control('Rust rate','corrosion',0,3,.05);control('Rust saturation','saturation',0,1,.01);}
+  control('Rain & leaks','rain',0,1,.01);control('Erosion','abrasion',0,1,.01);
+  section('Build-up');
+  control('Dirt & dust','dust',0,1,.01);control('Mud','mud',0,1,.01);
+  control('Sand','sand',0,1,.01);control('Leaf fragments','leaves',0,1,.01);
   const actions=document.createElement('div');actions.className='property-actions weather-actions';
   const action=(id,label,fn)=>{const b=button(label,fn);b.id='weather-'+id;actions.append(b);return b;};
   action('age','Age × 10',()=>runWeather(layer,5,null,10));
   action('storm','Age + impacts × 10',()=>runWeather(layer,4,null,10));
   const has=gpu.weather.states.has(layer.id);
-  action('toggle',settings.enabled?'Bypass':'Enable',()=>{settings.enabled=!settings.enabled;mark(index(),'paint');renderProperties();}).disabled=!has;
-  action('reset','Reset',()=>{gpu.weather.clear(layer.id);settings.time=settings.events=0;mark(index(),'paint');renderProperties();}).disabled=!has;
+  action('toggle',settings.enabled?'Bypass':'Enable',()=>{settings.enabled=!settings.enabled;mark(index(),'paint');renderLayers();renderProperties();}).disabled=!has;
+  action('reset','Reset',()=>{gpu.weather.clear(layer.id);settings.time=settings.events=0;mark(index(),'paint');renderLayers();renderProperties();}).disabled=!has;
   root.append(actions);
-  const hint=document.createElement('div');hint.className='texture-map-summary';hint.textContent=settings.time+' exposure steps · '+settings.events+' events. Click repeatedly to build damage. Alt-drag to orbit. '+(settings.profile===0?'Chips expose lower layers. Age to rust the exposed steel.':'');root.append(hint);
+  const hint=document.createElement('div');hint.className='texture-map-summary';hint.textContent=settings.kind===6?'Hold or drag to age locally. Speed is measured in exposure steps per second.':settings.time+' exposure steps · '+settings.events+' events. Click repeatedly to build damage. Alt-drag to orbit. '+(settings.profile===0?'Chips expose lower layers. Age to rust the exposed steel.':'');root.append(hint);
   return;
  }
  if(propertyContext==='material'){
@@ -1000,10 +1023,11 @@ $('btn-reset-camera').onclick=()=>{if(painting)stop();gpu.frame();};
 const canvas=gpu.renderer.domElement;
 const brushCursor=$('brush-cursor');
 function updateBrushCursor(e){
- if(busy||uvTab||temporaryOrbit||!['paint','erase','restore'].includes(tool)){brushCursor.hidden=true;return;}
+ const local=tool==='weather'&&currentLayer()?.weather?.kind===6;
+ if(busy||uvTab||temporaryOrbit||(!local&&!['paint','erase','restore'].includes(tool))){brushCursor.hidden=true;return;}
  const box=canvas.getBoundingClientRect();
- const distance=screenPainting()?1:Math.max(.1,gpu.camera.position.distanceTo(strokeLastHit?.point||gpu.controls.target));
- const diameter=screenPainting()?screenBrushSize:Math.max(5,Math.min(box.height*2,brushRadius*box.height/(Math.tan(gpu.camera.fov*Math.PI/360)*distance)));
+ const distance=Math.max(.1,gpu.camera.position.distanceTo(aging?.hit?.point||strokeLastHit?.point||gpu.controls.target));
+ const diameter=!local&&screenPainting()?screenBrushSize:Math.max(5,Math.min(box.height*2,(local?currentLayer().weather.radius:brushRadius)*box.height/(Math.tan(gpu.camera.fov*Math.PI/360)*distance)));
  brushCursor.hidden=false;
  brushCursor.style.cssText='left:'+(e.clientX-box.left)+'px;top:'+(e.clientY-box.top)+'px;width:'+diameter+'px;height:'+diameter+'px;--inner:'+Math.round(brushHardness*100)+'%';
  brushCursor.classList.toggle('erasing',tool==='erase');
@@ -1046,6 +1070,57 @@ async function applyFill(layer,maskId,triangle){
    }
  }catch(error){console.error(error);status('Fill failed · '+error.message);}
 }
+// One in-flight GPU update at a time. Sweep between the latest pointer hits
+// and integrate elapsed time even when the brush is held still.
+let aging=null;
+function endAging(e){
+ if(!aging||(e?.pointerId!=null&&aging.id!==e.pointerId))return;
+ const stroke=aging;aging=null;
+ // Include a quick drag that ended before the next animation frame.
+ if(e?.type==='pointerup'&&stroke.event!==stroke.sample&&!busy&&stroke.layer===currentLayer()&&tool==='weather'){
+  const hit=hitForEvent(e);
+  if(hit)applyAging(stroke,hit,Math.max(1/120,(performance.now()-stroke.last)/1000));
+ }
+ if(canvas.hasPointerCapture(stroke.id))canvas.releasePointerCapture(stroke.id);
+ if(!busy&&layers.includes(stroke.layer)){
+  scheduleFinalize(80);renderLayers();renderProperties();status('Aged · '+stroke.layer.name);
+ }
+}
+function applyAging(stroke,hit,seconds){
+ const {layer}=stroke;
+ const prev=stroke.hit,connect=prev&&prev.normal.dot(hit.normal)>.65&&prev.point.distanceTo(hit.point)<layer.weather.radius*6;
+ gpu.weather.step(layer,6,hit,connect?prev:hit,Math.min(.25,seconds)*layer.weather.speed);
+ gpu.markDirty(layers.indexOf(layer),{smart:false});
+ gpu.compose(layers,true,true);refreshPreview();
+}
+async function advanceAging(stroke){
+ if(stroke!==aging)return;
+ const {layer,event}=stroke;
+ if(busy||temporaryOrbit||tool!=='weather'||layer!==currentLayer()||layer.weather.kind!==6){endAging();return;}
+ try{
+  const now=performance.now(),seconds=Math.min(.25,Math.max(0,(now-stroke.last)/1000));
+  stroke.last=now;
+  const hit=stroke.event===stroke.sample?stroke.hit:hitForEvent(event);
+  stroke.sample=event;
+  if(hit){
+   applyAging(stroke,hit,seconds);
+   stroke.hit=hit;
+   await gpu.waitForGPU();
+  }else stroke.hit=null;
+  if(stroke===aging)requestAnimationFrame(()=>advanceAging(stroke));
+ }catch(error){endAging();status('Aging brush failed · '+error.message);console.error(error);}
+}
+function startAging(layer,e,hit){
+ if(aging)return;
+ clearTimeout(settleTimer);
+ if(!gpu.smartMasks.has(layer.id)||gpu.dirtySmart.has(layer.id))gpu.compose(layers,false);
+ canvas.setPointerCapture(e.pointerId);
+ aging={layer,id:e.pointerId,event:e,sample:e,hit,last:performance.now()-1e3/60};
+ status('Aging · '+layer.name+' · '+layer.weather.speed+' steps/s');
+ void advanceAging(aging);
+}
+window.addEventListener('blur',()=>endAging());
+for(const name of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(name,endAging);
 async function runWeather(layer,kind,hit,count=1){
  if(busy||!gpu.maps.position)return;
  const batch=count>1;
@@ -1062,11 +1137,14 @@ async function runWeather(layer,kind,hit,count=1){
   else mark(index,'paint');
   status('Weathering · '+layer.name+' · '+layer.weather.events+' events');
  }catch(e){status('Weathering failed · '+e.message);console.error(e);}
- finally{if(batch)endOperation();renderProperties();}
+ finally{if(batch)endOperation();renderLayers();renderProperties();}
 }
 canvas.addEventListener('pointerdown',e=>{
  if(tool==='orbit'||temporaryOrbit||e.altKey||e.button!==0||busy||!gpu.maps.position)return;
- if(tool==='weather'){const hit=hitForEvent(e),layer=currentLayer();if(hit&&layer)void runWeather(layer,weatherSettings(layer).kind,hit);return;}
+ if(tool==='weather'){const hit=hitForEvent(e),layer=currentLayer();if(hit&&layer){
+   if(weatherSettings(layer).kind===6)startAging(layer,e,hit);
+   else void runWeather(layer,layer.weather.kind,hit);
+  }return;}
  if(tool==='sample'){
    const hit=hitForEvent(e);
    if(hit?.uv){const color=gpu.sampleBaseColor(hit.uv);if(color){if(sampleTarget==='material')changeMaterialColor(color);else changeForegroundColor(color);colorPicker.remember(color);setTool(sampleReturnTool);status('Sampled '+color.toUpperCase());}}
@@ -1095,6 +1173,7 @@ canvas.addEventListener('pointerdown',e=>{
  // the intervening segment. Flush the last event on pointer release.
 canvas.addEventListener('pointermove',e=>{
  updateBrushCursor(e);
+ if(aging&&aging.id===e.pointerId)aging.event=e;
  if(!painting)return;
  pendingStrokeEvent=e;
  if(!strokeInputRAF)strokeInputRAF=requestAnimationFrame(()=>{
@@ -1442,7 +1521,7 @@ if(new URLSearchParams(location.search).get('smoke')==='1'){
    return Array.from(pixels,THREE.DataUtils.fromHalfFloat);
   };
   window.__peentReadMaterialPixel=(name,u,v)=>{
-    const rt=name==='normal'?gpu.padded.normal||gpu.normalResult:gpu.padded[name]||gpu.composites.at(-1)?.[name];
+    const rt=(!gpu.interactive&&gpu.padded[name])||(name==='normal'?gpu.normalResult:gpu.composites.at(-1)?.[name]);
     if(!rt)throw Error('Missing material channel '+name);
     const byte=rt.texture.type===THREE.UnsignedByteType,pixels=byte?new Uint8Array(4):new Uint16Array(4);
     gpu.renderer.readRenderTargetPixels(rt,Math.min(rt.width-1,Math.max(0,Math.floor(rt.width*u))),Math.min(rt.height-1,Math.max(0,Math.floor(rt.height*v))),1,1,pixels);
