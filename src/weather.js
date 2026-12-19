@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import fragment from './shaders/weather.frag.glsl?raw';
+import noise from './shaders/weather-noise.glsl?raw';
+export const weatherShader=source=>source.replace('// WEATHER_NOISE',noise);
 import vertex from './shaders/quad.vert.glsl?raw';
 
 export function weatherDefaults(layer){
@@ -7,14 +9,14 @@ export function weatherDefaults(layer){
   /aluminium|aluminum|brass|copper|gold|stainless|titanium/i.test(layer.name)?2:
   layer.metallic>.55||/iron|steel|bare metal/i.test(layer.name)?1:0;
  return {profile,
-  force:.68,radius:.15,angle:20,rain:.6,dust:.5,abrasion:.5,kind:0,time:0,events:0,enabled:true};
+  scatter:.65,corrosion:1,relief:1,force:.68,radius:.15,angle:20,rain:.6,dust:.5,abrasion:.5,kind:0,time:0,events:0,enabled:true};
 }
 export function weatherSettings(layer){return layer.weather??=weatherDefaults(layer);}
 export class Weather {
  constructor(gpu,target,shader){
   this.gpu=gpu;this.target=target;this.states=new Map();
-  const names='Position Normal Edges AO Triangle Runoff Damage Climate Mask Paint RunWidth Pass Kind Count Profile Point Face Force Radius Rain Abrasion Dust Time Seed Angle'.split(' ');
-  this.mat=shader(vertex,fragment,Object.fromEntries(names.map(k=>['u'+k,{value:null}])));
+  const names='Position Normal Edges AO Triangle Runoff Damage Climate Mask Paint RunWidth Pass Kind Count Profile Point Face Force Radius Rain Abrasion Dust Time Seed Angle Scatter Incidence Corrosion'.split(' ');
+  this.mat=shader(vertex,weatherShader(fragment),Object.fromEntries(names.map(k=>['u'+k,{value:null}])));
  }
  clear(id){
   const pair=this.states.get(id);
@@ -26,6 +28,7 @@ export class Weather {
  }
  allocate(size){
   const rt=this.target(size);
+  rt.texture.minFilter=rt.texture.magFilter=THREE.LinearFilter;
   const r=this.gpu.renderer;r.setRenderTarget(rt);r.setClearColor(0,0);r.clear();r.setRenderTarget(null);
   return rt;
  }
@@ -62,6 +65,8 @@ export class Weather {
   const values={Position:g.maps.position.texture,Normal:g.maps.geometricNormal.texture,Edges:g.maps.edges.texture,
    AO:g.maps.ao.texture,Triangle:g.maps.triangleIndex.texture,Runoff:g.runoff.texture,RunWidth:g.runoff.width,
    Mask:g.smartMasks.get(layer.id)?.texture||g.whiteTexture,Paint:layer.paintMaskEnabled===false?g.whiteTexture:g._mask(layer).texture,
+   Incidence:hit&&g.view==='3d'?Math.abs(hit.normal.dot(g.camera.position.clone().sub(hit.point).normalize())):1,
+   Scatter:s.scatter??.65,Corrosion:s.corrosion??1,
    Kind:kind,Count:hit?1:8,Profile:s.profile,Point:points,Face:faces,Force:s.force,Radius:s.radius,Rain:s.rain,
    Abrasion:s.abrasion,Dust:s.dust,Time:s.time+1,Seed:s.events+1,Angle:s.angle*Math.PI/180};
   for(const [k,v] of Object.entries(values))this.mat.uniforms['u'+k].value=v;

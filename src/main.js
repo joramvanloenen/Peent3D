@@ -135,7 +135,7 @@ function newLayer(partial={}){
   projection:'triplanar',mask,imageData:null,textureMaps:{},texturesOnly:false,normalStrength:1,normalYFlip:false,visible:true,blendMode:'normal',paintMaskEnabled:true,
   seed:Math.random()*100,...partial
  };
- if(layer.weather)layer.weather={...layer.weather};
+ if(layer.weather)layer.weather={...weatherDefaults(layer),...layer.weather};
  layer.textureMaps=normalizeTextureMaps(layer.textureMaps)||{};
  if(Array.isArray(partial.masks))normalizeLayerMasks(layer);
  else {
@@ -624,13 +624,17 @@ function renderProperties(){
   function choice(name,key,choices){
    const el=document.createElement('select');el.id='weather-'+key;
    choices.forEach((v,i)=>el.append(new Option(v,String(i))));el.value=String(settings[key]);
-   row(name,el,v=>{settings[key]=Number(v);if(key==='profile')mark(index(),'paint');},'change');
+   row(name,el,v=>{settings[key]=Number(v);if(key==='profile')mark(index(),'paint');renderProperties();},'change');
   }
-  choice('Material','profile',['Paint coat','Bare steel / iron','Non-rusting metal']);
+  choice('Material','profile',['Paint over steel','Bare steel / iron','Non-rusting metal','Paint over non-rusting base']);
   choice('Click on mesh','kind',['Impact','Scratch','Water drop','Dirt splatter']);
-  const control=(name,key,min,max,step)=>root.append(numericControl({name,value:settings[key],min,max,step,defaultValue:weatherDefaults(layer)[key],onChange:v=>settings[key]=v}));
-  control('Force','force',.05,2,.05);control('Contact radius','radius',.025,.6,.005);control('Scratch angle','angle',-180,180,1);
+  const control=(name,key,min,max,step)=>root.append(numericControl({name,value:settings[key],min,max,step,defaultValue:weatherDefaults(layer)[key],onChange:v=>{settings[key]=v;if(key==='relief')mark(index(),'paint');}}));
+  control('Force','force',.05,2,.05);control('Contact radius','radius',.025,.6,.005);
+  if(settings.kind<=1)control('Hit variation','scatter',0,1,.01);
+  if(settings.kind===1)control('Scratch angle','angle',-180,180,1);
+  control('Surface relief','relief',0,2,.05);
   section('Environmental exposure');
+  if(settings.profile<2)control('Rust rate','corrosion',0,3,.05);
   control('Rain & leaks','rain',0,1,.01);control('Airborne dirt','dust',0,1,.01);control('Erosion','abrasion',0,1,.01);
   const actions=document.createElement('div');actions.className='property-actions weather-actions';
   const action=(id,label,fn)=>{const b=button(label,fn);b.id='weather-'+id;actions.append(b);return b;};
@@ -640,7 +644,7 @@ function renderProperties(){
   action('toggle',settings.enabled?'Bypass':'Enable',()=>{settings.enabled=!settings.enabled;mark(index(),'paint');renderProperties();}).disabled=!has;
   action('reset','Reset',()=>{gpu.weather.clear(layer.id);settings.time=settings.events=0;mark(index(),'paint');renderProperties();}).disabled=!has;
   root.append(actions);
-  const hint=document.createElement('div');hint.className='texture-map-summary';hint.textContent=settings.time+' exposure steps · '+settings.events+' events. Click repeatedly to build damage. Alt-drag to orbit. '+(settings.profile===0?'Chips expose layers underneath.':'');root.append(hint);
+  const hint=document.createElement('div');hint.className='texture-map-summary';hint.textContent=settings.time+' exposure steps · '+settings.events+' events. Click repeatedly to build damage. Alt-drag to orbit. '+(settings.profile===0?'Chips expose lower layers. Age to rust the exposed steel.':'');root.append(hint);
   return;
  }
  if(propertyContext==='material'){

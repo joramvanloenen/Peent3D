@@ -26,10 +26,28 @@ const near=(actual,expected,tol=.035)=>assert.ok(Math.abs(actual-expected)<tol,'
   await hit();const first=await read();console.log({uv,first});assert.ok(first[0]>0&&first[3]<.1);
   for(let i=0;i<5;i++)await hit();
   const worn=await read();console.log({worn});assert.ok(worn[3]>.65&&worn[0]>first[0]);
-  await click('weather-reset');await select('weather-profile',1);
+  assert.equal(worn[1],0,'An impact must not stamp a scratch');
+  const material=()=>page.evaluate(p=>['baseColor','height','normal'].map(name=>window.__peentReadMaterialPixel(name,...p)),uv);
+  await select('weather-kind',2);await hit();
+  await page.waitForTimeout(500);
+  const fresh=await material();
+  await click('weather-age');await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
+  const aged=await material();
+  console.log({fresh,aged,paintClimate:await read('climate')});
+  assert.ok((await read('climate'))[1]>.1,'Wet broken paint should oxidize');
+  for(const [i,name] of ['color','height','normal'].entries())assert.notDeepEqual(fresh[i],aged[i],name+' must change during aging');
+  await click('weather-reset');await select('weather-profile',1);await select('weather-kind',0);
   const force=page.locator('.number-control:has(label:text-is("Force")) input[type=number]');
   await force.fill('1.5');await force.press('Tab');await hit();
   const dent=await read();console.log({dent});assert.ok(dent[2]>.1&&dent[3]===0);
+  const second=await page.evaluate(([x,y])=>window.__peentPick3D(x,y),[x+105,y]);
+  const sample=(p,channel)=>page.evaluate(([p,c])=>[-2,-1,0,1,2].map(i=>window.__peentWeatherPixel('damage',p[0],p[1]+i/256)[c]),[p,channel]);
+  await page.mouse.click(x+105,y);
+  assert.notDeepEqual(await sample(uv,2),await sample(second,2),'Dents vary by contact');
+  await select('weather-kind',1);await hit();await page.mouse.click(x+105,y);
+  const cuts=await sample(uv,1);
+  assert.ok(Math.max(...cuts)>0);
+  assert.notDeepEqual(cuts,await sample(second,1),'Scratch profiles vary by contact');
   await select('weather-kind',2);await hit();assert.ok((await read('climate'))[0]>.4);
   await select('weather-kind',3);await hit();assert.ok((await read('climate'))[2]>.1);
   await click('weather-age');await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
@@ -38,6 +56,17 @@ const near=(actual,expected,tol=.035)=>assert.ok(Math.abs(actual-expected)<tol,'
   const exp=page.waitForEvent('download');await click('btn-export');
   const files=unzipSync(new Uint8Array(await fs.readFile(await (await exp).path())));
   assert.equal(Object.keys(files).filter(name=>name.startsWith('Weather_')).length,8);
+  const rendered=await material();
+  for(const [i,name] of ['BaseColor','Height','Normal'].entries()){
+    const rgb=await page.evaluate(async ([encoded,p])=>{
+      const img=await createImageBitmap(await (await fetch('data:image/png;base64,'+encoded)).blob());
+      const ctx=new OffscreenCanvas(img.width,img.height).getContext('2d');
+      ctx.drawImage(img,0,0);
+      return Array.from(ctx.getImageData(Math.floor(p[0]*img.width),img.height-1-Math.floor(p[1]*img.height),1,1).data);
+    },[Buffer.from(files[name+'.png']).toString('base64'),uv]);
+    const srgb=v=>v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055;
+    for(let j=0;j<(i===1?1:3);j++)near(rgb[j]/255,i===0?srgb(rendered[i][j]):rendered[i][j],.01);
+  }
   const save=page.waitForEvent('download');await click('btn-project');const bytes=await fs.readFile(await (await save).path());
   await page.locator('#project-file').setInputFiles({name:'weather.peent',mimeType:'application/octet-stream',buffer:bytes});
   await page.waitForFunction(()=>document.querySelector('#status').textContent==='Project loaded',null,{timeout:60000});

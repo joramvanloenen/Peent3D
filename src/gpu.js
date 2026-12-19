@@ -1,4 +1,4 @@
-import {Weather} from './weather.js';
+import {Weather,weatherShader} from './weather.js';
 import {layerTextureMaps,textureComponentIndex} from './texture-sets.js';
 import * as THREE from 'three';
 import {isModifier} from './mask-types.js';
@@ -802,7 +802,7 @@ export class PeentGPU {
     let start=Math.min(this.dirtyFrom,this.composites.length);
     const geometryBounds=this.model.geometry.boundingBox;
     const uniforms={
-      uWeather:U(-1),uDamage:U(this.whiteTexture),uClimate:U(this.whiteTexture),
+      uRelief:U(1),uWeather:U(-1),uDamage:U(this.whiteTexture),uClimate:U(this.whiteTexture),
       uPrevious:U(null),uPosition:U(this.maps.position.texture),
       uNormal:U(this.maps.worldNormal.texture),uSmartMask:U(this.whiteTexture),
       uPaint:U(null),uImage:U(this.whiteTexture),uHasImage:U(0),
@@ -811,7 +811,7 @@ export class PeentGPU {
       uColor:U(new THREE.Color()),uRoughness:U(.6),uMetallic:U(0),
       uHeight:U(0),uOpacity:U(1),uScale:U(1),uSeed:U(0),uStrength:U(.3)
     };
-    if(!this.layerMaterial)this.layerMaterial=shader(quadVert,layerFrag,uniforms);
+    if(!this.layerMaterial)this.layerMaterial=shader(quadVert,weatherShader(layerFrag),uniforms);
     const mat=this.layerMaterial;
     // Update cached uniforms directly; do not mutate temporary objects.
     const live=mat.uniforms;
@@ -835,6 +835,7 @@ export class PeentGPU {
       const smart=yield* this._renderSmartMask(layer,geometryBounds);
       live.uSmartMask.value=smart.texture;
       const weather=layer.weather?.enabled&&this.weather.states.get(layer.id);
+      live.uRelief.value=layer.weather?.relief??1;
       live.uWeather.value=weather?layer.weather.profile:-1;
       live.uDamage.value=weather?weather.damage.texture:this.whiteTexture;
       live.uClimate.value=weather?weather.climate.texture:this.whiteTexture;
@@ -1469,7 +1470,7 @@ export class PeentGPU {
         try{upload.uniforms.uSaved.value=src;this._draw(upload,rt);await this.waitForGPU();}
         catch(e){rt.dispose();throw e;}
         finally{src.dispose();}
-        if(c.linear)rt.texture.minFilter=rt.texture.magFilter=THREE.LinearFilter;
+        if(c.linear||name==='damage'||name==='climate')rt.texture.minFilter=rt.texture.magFilter=THREE.LinearFilter;
         store(rt);onProgress('Restored saved '+name+' · '+(i+1)+'/'+jobs.length,.72*(i+1)/jobs.length);
         await new Promise(resolve=>setTimeout(resolve,0));
       }

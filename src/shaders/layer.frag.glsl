@@ -2,6 +2,8 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uPrevious,uDamage,uClimate;
 uniform int uWeather;
+uniform float uRelief;
+// WEATHER_NOISE
 uniform sampler2D uPosition;
 uniform sampler2D uNormal;
 uniform sampler2D uSmartMask;
@@ -91,9 +93,13 @@ void main(){
  vec4 damage=vec4(0.),climate=vec4(0.);
  if(uWeather>=0){
   damage=texture(uDamage,vUv);climate=texture(uClimate,vUv);
-  if(uWeather==0)mask*=1.-max(damage.a,smoothstep(.18,.85,damage.g));
+
  }
- if(uHasImage==0&&(uTexturesOnly==1||uMode>=4)){frag=vec4(previous.rgb,1.);return;}
+ bool coat=uWeather==0||uWeather==3;
+ float loss=coat?max(max(damage.a,smoothstep(.18,.85,damage.g)),uWeather==0?smoothstep(.09,.31,climate.g):0.):0.;
+ if(uMode>=4)mask*=1.-loss;
+ bool missing=uHasImage==0&&uTexturesOnly==1;
+ if(uHasImage==0&&((missing&&uWeather<0)||uMode>=4)){frag=vec4(previous.rgb,1.);return;}
  if(uMode==4){
    vec3 detail=uProjection==1?triplanarNormal(pos.xyz*uScale,n):unpackNormal(texture(uImage,vUv*uScale).rgb);
    vec3 base=normalize(previous.rgb*2.-1.);
@@ -111,17 +117,48 @@ void main(){
  else if(uMode==2)value=vec3(uHasImage==1?scalar(image):clamp(uMetallic,0.,1.));
  else if(uMode==3)value=vec3(uHasImage==1?clamp(scalar(image)+uHeight,0.,1.):clamp(.5+uHeight+variation*.10,0.,1.));
  else value=vec3(scalar(image));
- if(uWeather>=0){
-  float oxide=uWeather==1?climate.g:0.;
-  float dirt=climate.b,wet=climate.r;
+ // Resolve coat loss before adding the surface deposits. A chip reveals the
+ // previous material but the dent and oxide still belong to this contact.
+ value=missing?previous.rgb:blendLayer(previous.rgb,value,uBlendMode);
+ if(uWeather>=0&&uMode<4){
+  vec3 p=pos.xyz;
+  float fine=weatherNoise(p*113.+17.);
+  float flakes=weatherNoise(p*26.+5.);
+  float mottle=weatherNoise(p*6.4+.55*flakes);
+  float tooth=.58*flakes+.42*fine;
+  float age=uWeather<2?climate.g:0.;
+  float front=age*(.72+.65*tooth);
+  float stain=smoothstep(.01,.17,front);
+  float scale=smoothstep(.11,.29,front);
+  float pit=smoothstep(.32,.85,front+.42*(.5-tooth))*scale;
+  float lip=4.*loss*(1.-loss);
+  float cut=damage.g,dent=damage.b,dirt=climate.b,wet=climate.r;
+  float crust=scale*smoothstep(.27,.75,tooth);
+  if(coat)value=mix(value,previous.rgb,loss);
   if(uMode==0){
-   value=mix(value,vec3(.54,.51,.46),damage.g*.72);
-   value=mix(value,vec3(.33,.077,.018),oxide);
+   // Warm primer at torn paint, polished steel inside a fresh groove.
+   value=mix(value,vec3(.69,.55,.35),lip*.68);
+   value=mix(value,vec3(.54,.53,.49),cut*(coat?.36:.78));
+   vec3 iron=mix(vec3(.048,.011,.014),vec3(.285,.054,.013),smoothstep(.2,.72,mottle+.5*(fine-.5)));
+   vec3 ochre=mix(vec3(.24,.046,.009),vec3(.59,.21,.036),tooth);
+   vec3 rust=mix(ochre,iron,smoothstep(.14,.55,front+.4*(mottle-.5)));
+   rust*=.58+.88*fine-.38*pit;
+   value=mix(value,vec3(.49,.19,.037),.56*stain);
+   value=mix(value,rust,scale);
    value=mix(value,vec3(.095,.063,.032),dirt);
-   value*=1.-.32*wet-.25*climate.a;
-  }else if(uMode==1)value=vec3(mix(mix(value.r,.89,max(oxide,dirt)),.13,wet));
-  else if(uMode==2)value*=1.-max(oxide,dirt);
-  else if(uMode==3)value=clamp(value+vec3(.019*oxide+.01*dirt-.055*damage.g-.16*damage.b-.045*damage.a),0.,1.);
+   value=mix(value,value*vec3(.72,.49,.33),climate.a);
+   value*=1.-.19*wet;
+  }else if(uMode==1){
+   float rough=mix(value.r,.26,cut);
+   value=vec3(mix(mix(rough,.73+.25*tooth,max(scale,dirt)),.13,wet*(1.-.73*scale)));
+  }else if(uMode==2){
+   value=mix(value,vec3(.94),cut)*(1.-max(scale,dirt));
+  }else{
+   float rim=smoothstep(.003,.032,dent)*(1.-smoothstep(.032,.092,dent));
+   float relief=.028*lip+.011*rim-.21*dent-.064*cut-.032*damage.a;
+   relief+=.01*dirt+.016*stain*(1.-scale)+.048*crust-.071*pit+.038*scale*(fine-.5);
+   value=clamp(value+vec3(uRelief*relief),0.,1.);
+  }
  }
- frag=vec4(mix(previous.rgb,blendLayer(previous.rgb,value,uBlendMode),mask),1.);
+ frag=vec4(mix(previous.rgb,value,mask),1.);
 }
