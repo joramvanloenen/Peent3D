@@ -31,12 +31,25 @@ const near=(actual,expected,tol=.035)=>assert.ok(Math.abs(actual-expected)<tol,'
   await select('weather-kind',2);await hit();
   await page.waitForTimeout(500);
   const fresh=await material();
+  assert.ok(fresh[1][0]<.46,'Exposed substrate is below the coating');
+  assert.ok((await page.evaluate(p=>window.__peentReadMaterialPixel('metalness',...p),uv))[0]>.7,'Chipped coating exposes base metal');
   await click('weather-age');await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
   const aged=await material();
   console.log({fresh,aged,paintClimate:await read('climate')});
   assert.ok((await read('climate'))[1]>.1,'Wet broken paint should oxidize');
   for(const [i,name] of ['color','height','normal'].entries())assert.notDeepEqual(fresh[i],aged[i],name+' must change during aging');
-  await click('weather-reset');await select('weather-profile',1);await select('weather-kind',0);
+  const oxide=(await read('climate'))[1];
+  await click('weather-wash');await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
+  assert.ok((await read('climate'))[1]<oxide,'Rinse removes loose rust');
+  assert.ok((await read())[3]>=worn[3],'Rinsing cannot restore paint');
+  await click('weather-reset');await select('weather-profile',1);
+  await select('weather-kind',3);await hit();
+  await select('weather-kind',2);await hit();
+  const dirt=async offset=>page.evaluate(([p,d])=>window.__peentWeatherPixel('climate',p[0],p[1]+d/256)[2],[uv,offset]);
+  const startDirt=await dirt(0),below=await dirt(-8);
+  await click('weather-wash');await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
+  assert.ok(await dirt(0)<startDirt*.5&&await dirt(-8)>below+.01,'Dirt moves downhill on the vertical test face');
+  await click('weather-reset');await select('weather-kind',0);
   const force=page.locator('.number-control:has(label:text-is("Force")) input[type=number]');
   await force.fill('1.5');await force.press('Tab');await hit();
   const dent=await read();console.log({dent});assert.ok(dent[2]>.1&&dent[3]===0);
@@ -76,7 +89,10 @@ const near=(actual,expected,tol=.035)=>assert.ok(Math.abs(actual-expected)<tol,'
   await click('btn-duplicate-layer');await page.waitForFunction(()=>document.querySelectorAll('#layer-list .layer').length===6);
   assert.deepEqual(await read('climate'),climate);
   assert.deepEqual(await read('deposits'),savedDeposits);
-  await click('context-weather');await click('weather-reset');await select('weather-profile',2);await click('weather-storm');
+  await click('context-weather');await click('weather-reset');await select('weather-profile',2);
+  await click('weather-bombard');await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
+  assert.match(await page.locator('#status').textContent(),/48 metal hits/);
+  await click('weather-storm');
   await page.waitForFunction(()=>document.querySelector('#operation-progress').hidden);
   assert.equal((await read('climate'))[1],0);
   // Add an unmasked weather pass above the existing materials. Check live

@@ -1,3 +1,4 @@
+import {bombard} from './bombard.js';
 // Plain transferable payloads: never send THREE objects or WebGL resources
 // between workers and the renderer. The GL context stays with PeentGPU.
 import * as THREE from 'three';
@@ -167,6 +168,7 @@ export async function executeMeshJob(task,payload,onProgress=()=>{}){
   }
   const geometry=unpackGeometry(payload.geometry);
   switch(task){
+    case 'bombard': return bombard(geometry,payload.options);
     case 'fillTopology': return buildFillTopology(geometry,onProgress);
     case 'analysis': {
       const result=prepareBakeGeometry({geometry,missingUVs:payload.missingUVs,analysisReady:false});
@@ -183,7 +185,7 @@ export async function executeMeshJob(task,payload,onProgress=()=>{}){
       return packAtlas(atlas,{stats:atlas.stats});
     }
     case 'uvSeams': {
-      const atlas=buildUVSeamAtlas(geometry,{maxTextureSize:payload.maxTextureSize});
+      const atlas=buildUVSeamAtlas(geometry,{flowLinks:payload.flowLinks,maxTextureSize:payload.maxTextureSize});
       return packAtlas(atlas,{stats:atlas.stats});
     }
     case 'bvh': {

@@ -21,7 +21,7 @@ export function mapAcrossUVSeam(seam,point,worldDistance=0,minInset=0){
    Math.max(worldDistance/Math.max(seam.targetWorldAltitude,1e-8)*seam.targetUVAltitude,minInset));
  return uv.addScaledVector(seam.targetInward,inset);
 }
-export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=16384}={}){
+export function buildUVSeamAtlas(geometry,{flowLinks=false,weldPrecision=1e5,maxTextureSize=16384}={}){
  const p=geometry.getAttribute('position'),uv=geometry.getAttribute('uv');
  const mesh=geometry.getAttribute('aMeshId');
  if(!p||!uv||p.count%3)throw Error('UV seam fix requires nonindexed triangle geometry and UVs.');
@@ -62,7 +62,8 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=1638
    if(sameUV)continue;
    // Do not blend over a real geometric crease or malformed face. This is
    // just a numerical correction for smooth UV cuts, not an edge detector.
-   if(faces[a.t].normal.dot(faces[b.t].normal)<SMOOTH_SEAM_DOT){hardEdges++;continue; }
+   const hard=faces[a.t].normal.dot(faces[b.t].normal)<SMOOTH_SEAM_DOT;
+   if(hard){hardEdges++;if(!flowLinks)continue;}
    const push=(source,target)=>{
      const corresponding=source.wa.distanceToSquared(target.wa)<1e-8;
      const va=corresponding?target.ua:target.ub;
@@ -79,7 +80,7 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=1638
      const seam={
        worldA:source.wa,worldB:source.wb,targetA:va,targetB:vb,
        targetInward:perp,targetUVAltitude,targetWorldAltitude:height,
-       sourceTriangle:source.t,targetTriangle:target.t
+       hard,sourceTriangle:source.t,targetTriangle:target.t
      };
      faces[source.t].seams.push(seam);
      links.push(seam);
@@ -100,7 +101,7 @@ export function buildUVSeamAtlas(geometry,{weldPrecision=1e5,maxTextureSize=1638
    writeHeader(packed,t,count,cursor);
    for(let k=0;k<count;k++){
      const s=face.seams[k],base=cursor+k*4;
-     vec(base,s.worldA.x,s.worldA.y,s.worldA.z,face.surfaceScale);
+     vec(base,s.worldA.x,s.worldA.y,s.worldA.z,s.hard?-face.surfaceScale:face.surfaceScale);
      vec(base+1,s.worldB.x,s.worldB.y,s.worldB.z,s.targetWorldAltitude);
      vec(base+2,s.targetA.x,s.targetA.y,s.targetB.x,s.targetB.y);
      vec(base+3,s.targetInward.x,s.targetInward.y,s.targetUVAltitude,s.targetTriangle);

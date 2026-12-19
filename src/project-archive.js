@@ -146,7 +146,7 @@ export function validateProjectSnapshot(project){
   if(!project.layers.some(l=>l.id===id&&l.weather))throw Error('Missing weathering layer.');
   for(const field of ['damage','climate','deposits']){
    if(field==='deposits'&&!pair.deposits)continue;
-   const record=pair[field];if(![256,512,1024].includes(record?.width)||record.type!=='half'||record.width!==pair.damage.width)throw Error('Invalid weathering state.');
+   const record=pair[field];if(![256,512,1024,2048].includes(record?.width)||record.type!=='half'||record.width!==pair.damage.width)throw Error('Invalid weathering state.');
    map(record,record.width);
   }
  }

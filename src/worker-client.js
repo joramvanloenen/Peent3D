@@ -69,7 +69,7 @@ export async function runBakeAnalysis(model,needed,onProgress=()=>{},{maxTexture
         // Only copy attributes needed by this job, one job at a time; the
         // live geometry is never transferred/detached from the viewport.
         const geometry=packGeometry(model.geometry,job.attributes,true);
-        results[job.id]=await runMeshJob(job.id,{geometry,missingUVs:model.missingUVs,maxTextureSize},{signal:controller.signal});
+        results[job.id]=await runMeshJob(job.id,{geometry,missingUVs:model.missingUVs,maxTextureSize,flowLinks:true},{signal:controller.signal});
         done++;
       }catch(error){
         if(!firstError)firstError=error;

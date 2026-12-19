@@ -1,6 +1,7 @@
 precision highp float;
 precision highp int;
-uniform sampler2D uDeposits;
+uniform sampler2D uDeposits,uSubstrate;
+uniform int uSubstrateMode;
 uniform int uHasDeposits;
 uniform float uRustSaturation;
 in vec2 vUv;
@@ -105,6 +106,7 @@ vec3 rustColor(vec3 c){
 void main(){
  vec4 pos=texture(uPosition,vUv);
  if(pos.a<.5){frag=vec4(0.);return;}
+ float footprint=max(length(dFdx(pos.xyz)),length(dFdy(pos.xyz)));
  vec3 n=normalize(texture(uNormal,vUv).rgb*2.-1.);
  float mask=texture(uSmartMask,vUv).r*texture(uPaint,vUv).r*uOpacity;
  vec3 initial=uMode==0?vec3(.65):uMode==1?vec3(.65):uMode==3?vec3(.5):uMode==4?vec3(.5,.5,1.):uMode==5?vec3(1.):vec3(0.);
@@ -115,7 +117,7 @@ void main(){
 
  }
  bool coat=uWeather==0||uWeather==3;
- float loss=coat?max(max(damage.a,smoothstep(.18,.85,damage.g)),uWeather==0?smoothstep(.09,.31,climate.g):0.):0.;
+ float loss=coat?max(damage.a,smoothstep(.18,.78,damage.g)):0.;
  if(uMode>=4)mask*=1.-loss;
  bool missing=uHasImage==0&&uTexturesOnly==1;
  if(uHasImage==0&&((missing&&uWeather<0)||uMode>=4)){frag=vec4(previous.rgb,1.);return;}
@@ -146,7 +148,7 @@ void main(){
    frag=vec4(mix(previous.rgb,value,mask),1.);return;
   }
   vec3 p=pos.xyz;
-  float fine=weatherNoise(p*113.+17.);
+  float fine=weatherGrain(p,footprint);
   float flakes=weatherNoise(p*26.+5.);
   float mottle=weatherNoise(p*6.4+.55*flakes);
   float tooth=.58*flakes+.42*fine;
@@ -163,10 +165,15 @@ void main(){
   float leaf=leafBits(p,n,deposits.b);
   float dust=clamp(dirt*(.53+.92*tooth),0.,1.);
   float cover=max(max(dust,mud),max(sand,leaf));
-  if(coat)value=mix(value,previous.rgb,loss);
+  vec3 intact=value;
+  // Shade the substrate first, then composite surviving paint over it.
+  if(coat){
+   vec3 steel=uMode==0?vec3(.18,.19,.20):uMode==1?vec3(.44):uMode==2?vec3(.93):vec3(.5);
+   value=uSubstrateMode==1?texture(uSubstrate,vUv).rgb:(uWeather==0?steel:previous.rgb);
+  }
   if(uMode==0){
    // Warm primer at torn paint, polished steel inside a fresh groove.
-   value=mix(value,vec3(.69,.55,.35),lip*.68);
+
    value=mix(value,vec3(.54,.53,.49),cut*(coat?.36:.78));
    vec3 iron=mix(vec3(.048,.011,.014),vec3(.285,.054,.013),smoothstep(.2,.72,mottle+.5*(fine-.5)));
    vec3 ochre=mix(vec3(.24,.046,.009),vec3(.59,.21,.036),tooth);
@@ -175,6 +182,10 @@ void main(){
    value=mix(value,rustColor(vec3(.32,.14,.05)),.56*stain);
    value=mix(value,rustColor(rust),scale);
 
+   if(coat){
+    value=mix(intact,value,loss);
+    value=mix(value,vec3(.48,.37,.24),lip*.36);
+   }
    value=mix(value,value*vec3(.72,.49,.33),climate.a);
    value*=1.-.19*wet;
    value=mix(value,mix(vec3(.125,.093,.064),vec3(.52,.43,.305),tooth),dust);
@@ -184,14 +195,23 @@ void main(){
   }else if(uMode==1){
    float rough=mix(value.r,.26,cut);
    rough=mix(mix(rough,.73+.25*tooth,scale),.13,wet*(1.-.73*scale));
+   if(coat)rough=mix(intact.r,rough,loss);
    value=vec3(mix(rough,.91-.37*wet*mud,cover));
   }else if(uMode==2){
-   value=mix(value,vec3(.94),cut)*(1.-max(scale,cover));
+   value=mix(value,vec3(.94),cut)*(1.-scale);
+   if(coat)value=mix(intact,value,loss);
+   value*=1.-cover;
   }else{
    float rim=smoothstep(.003,.032,dent)*(1.-smoothstep(.032,.092,dent));
-   float relief=.028*lip+.011*rim-.21*dent-.064*cut-.032*damage.a;
+   float oxide=.012*stain*(1.-scale)+.027*crust-.082*pit+.034*scale*(fine-.5);
+   if(coat){
+    // Leave room for scale below the original paint surface.
+    float steel=min(value.r,intact.r-.052*uRelief);
+    value=vec3(mix(intact.r,steel+oxide*uRelief,loss));
+   }else value+=vec3(oxide*uRelief);
+   float relief=.018*lip+.011*rim-.21*dent-.064*cut-(coat?0.:.032*damage.a);
    relief+=dust*(.009+.021*fine)+mud*(.043+.033*tooth)+.021*sand+.035*leaf;
-   relief+=.016*stain*(1.-scale)+.048*crust-.071*pit+.038*scale*(fine-.5);
+
    value=clamp(value+vec3(uRelief*relief),0.,1.);
   }
  }

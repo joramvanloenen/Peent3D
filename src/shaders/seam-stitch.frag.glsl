@@ -32,6 +32,7 @@ void main(){
   if(k>=count)break;
   int base=offset+k*4;
   vec4 a=entryAt(base),b=entryAt(base+1);
+  if(a.w<0.)continue; // Hard edge links are for water transport only.
   vec4 side=entryAt(base+2),inside=entryAt(base+3);
   vec3 edge=b.xyz-a.xyz;
   float t=clamp(dot(pos.xyz-a.xyz,edge)/max(dot(edge,edge),1.e-10),0.,1.);

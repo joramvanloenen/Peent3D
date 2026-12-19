@@ -1,6 +1,6 @@
 {
   "name": "peent3d",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "GPU-driven 3D material painter and mesh map baker for Windows",
   "type": "module",
   "scripts": {

@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import {zipSync} from 'fflate';
 import {PeentGPU} from './gpu.js';
 import {createDemoMesh} from './geometry.js';
-import {importMesh,importProject,unwrapMesh,encodeProject} from './worker-client.js';
+import {runMeshJob,importMesh,importProject,unwrapMesh,encodeProject} from './worker-client.js';
 import {packGeometry} from './mesh-jobs.js';
 import {createOperationProgress} from './operation-progress.js';
 import {createMaskPresetBrowser,renderPresetThumbnail} from './mask-preset-browser.js';
@@ -656,17 +656,25 @@ function renderProperties(){
   section('Environmental exposure');
   if(settings.profile<2){control('Rust rate','corrosion',0,3,.05);control('Rust saturation','saturation',0,1,.01);}
   control('Rain & leaks','rain',0,1,.01);control('Erosion','abrasion',0,1,.01);
+  control('Wash strength','wash',0,4,.05);
   section('Build-up');
   control('Dirt & dust','dust',0,1,.01);control('Mud','mud',0,1,.01);
   control('Sand','sand',0,1,.01);control('Leaf fragments','leaves',0,1,.01);
+  section('Metal bombardment');
+  choice('Fragment','shape',['Random mix','Block','Sliver','Shard']);
+  control('Launch speed','launch',.25,5,.05);
+  control('Fragment size','fragment',.015,.25,.005);
+  control('Count','shots',8,160,8);
   const actions=document.createElement('div');actions.className='property-actions weather-actions';
   const action=(id,label,fn)=>{const b=button(label,fn);b.id='weather-'+id;actions.append(b);return b;};
   action('age','Age × 10',()=>runWeather(layer,5,null,10));
+  action('wash','Rinse × 10',()=>runWeather(layer,8,null,10)).title='Flush loose deposits with clean water, without new dirt or oxidation';
+  action('bombard','Bombard',()=>runWeather(layer,7,null,Math.ceil(settings.shots/8)));
   action('storm','Age + impacts × 10',()=>runWeather(layer,4,null,10));
   const has=gpu.weather.states.has(layer.id);
   action('toggle',settings.enabled?'Bypass':'Enable',()=>{settings.enabled=!settings.enabled;mark(index(),'paint');renderLayers();renderProperties();}).disabled=!has;
   action('reset','Reset',()=>{gpu.weather.clear(layer.id);settings.time=settings.events=0;mark(index(),'paint');renderLayers();renderProperties();}).disabled=!has;
-  root.append(actions);
+  root.insertBefore(actions,top.nextSibling);
   const hint=document.createElement('div');hint.className='texture-map-summary';hint.textContent=settings.kind===6?'Hold or drag to age locally. Speed is measured in exposure steps per second.':settings.time+' exposure steps · '+settings.events+' events. Click repeatedly to build damage. Alt-drag to orbit. '+(settings.profile===0?'Chips expose lower layers. Age to rust the exposed steel.':'');root.append(hint);
   return;
  }
@@ -1123,19 +1131,27 @@ window.addEventListener('blur',()=>endAging());
 for(const name of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(name,endAging);
 async function runWeather(layer,kind,hit,count=1){
  if(busy||!gpu.maps.position)return;
- const batch=count>1;
+ const batch=count>1||kind===7;
  if(batch)beginOperation('Simulating weathering','Preparing surface state…');
  try{
   if(!gpu.smartMasks.has(layer.id)||gpu.dirtySmart.has(layer.id))gpu.compose(layers,false);
+  let impacts=null;
+  if(kind===7||kind===4){
+   reportOperation('Tracing metal fragments against the mesh…',.01);
+   const s=weatherSettings(layer);
+   impacts=await runMeshJob('bombard',{geometry:packGeometry(gpu.bakeGeometry,['position'],true),
+    options:{seed:s.events,count:kind===7?s.shots:80,radius:s.fragment,speed:s.launch,shape:s.shape}});
+   if(kind===7)count=Math.ceil(impacts.length/8);
+  }
   for(let i=0;i<count;i++){
-   gpu.weather.step(layer,kind,hit);
-   if(batch){reportOperation('Exposure '+(i+1)+' / '+count,(i+1)/(count+1));await gpu.waitForGPU();await paintOpportunity();}
+   gpu.weather.step(layer,kind,hit,hit,1,impacts?.slice(i*8,i*8+8));
+   if(batch){reportOperation((kind===7?'Impact batch ':'Exposure ')+(i+1)+' / '+count,(i+1)/(count+1));await gpu.waitForGPU();await paintOpportunity();}
   }
   const index=layers.indexOf(layer);
   gpu.markDirty(index,{smart:false});
   if(batch){gpu.compose(layers,false);await gpu.waitForGPU();refreshPreview();}
   else mark(index,'paint');
-  status('Weathering · '+layer.name+' · '+layer.weather.events+' events');
+  status('Weathering · '+layer.name+' · '+(impacts?impacts.length+' metal hits':layer.weather.events+' events'));
  }catch(e){status('Weathering failed · '+e.message);console.error(e);}
  finally{if(batch)endOperation();renderLayers();renderProperties();}
 }

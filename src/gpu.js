@@ -802,6 +802,7 @@ export class PeentGPU {
     let start=Math.min(this.dirtyFrom,this.composites.length);
     const geometryBounds=this.model.geometry.boundingBox;
     const uniforms={
+      uSubstrate:U(this.whiteTexture),uSubstrateMode:U(0),
       uDeposits:U(this.whiteTexture),uHasDeposits:U(0),uRustSaturation:U(.46),
       uRelief:U(1),uWeather:U(-1),uDamage:U(this.whiteTexture),uClimate:U(this.whiteTexture),
       uPrevious:U(null),uPosition:U(this.maps.position.texture),
@@ -836,6 +837,18 @@ export class PeentGPU {
       const smart=yield* this._renderSmartMask(layer,geometryBounds);
       live.uSmartMask.value=smart.texture;
       const weather=layer.weather?.enabled&&this.weather.states.get(layer.id);
+      // A transparent weather pass sees the painted stack as its input.
+      // Resolve the nearest full metallic base separately for broken coating.
+      let substrate=i-1;
+      if(weather&&layer.weather.profile===0){
+        while(substrate>=0){
+          const base=layers[substrate];
+          if(base.visible&&base.opacity>0&&(base.metallic>.55||base.textureMaps?.metalness)&&
+             !base.masks?.some(m=>m.enabled!==false&&m.mask))break;
+          substrate--;
+        }
+      }
+      live.uSubstrateMode.value=substrate>=0?1:0;
       live.uHasDeposits.value=weather?.deposits?1:0;
       live.uDeposits.value=weather?.deposits?.texture||this.whiteTexture;
       live.uRustSaturation.value=layer.weather?.saturation??.46;
@@ -856,6 +869,7 @@ export class PeentGPU {
           yield 'Copied '+name+' for layer '+(i+1);
           continue;
         }
+        live.uSubstrate.value=this.composites[substrate]?.[name]?.texture||this.whiteTexture;
         live.uPrevious.value=previous;
         live.uHasPrevious.value=previous?1:0;
         live.uPaint.value=layer.paintMaskEnabled===false?this.whiteTexture:this._mask(layer).texture;
@@ -1536,7 +1550,7 @@ export class PeentGPU {
   }
   setResolution(size){this.size=Math.min(2048,Math.max(256,size|0));}
   dispose(){
-    this.weather.reset();this.weather.mat.dispose();
+    this.weather.reset();this.weather.mat.dispose();this.weather.flow.dispose();
     this._running=false;this._resizer.disconnect();
     disposeTargets(this.maps);disposeTargets(this.composites);disposeTargets(this.padded);
     this.features?.dispose();this.runoff?.dispose();this.uvSeams?.dispose();this.uvBakeMaterial?.dispose();this.featureEdgeMaterial?.dispose();
